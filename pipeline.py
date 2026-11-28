@@ -3509,7 +3509,7 @@ def live_status(cfg: dict | None = None) -> dict:
 
 
 # 直播中要先停住的背景工作（使用者沒有在等結果的）
-LIVE_BACKGROUND = {"upgrade", "fine", "compact", "max", "leadfix"}
+LIVE_BACKGROUND = {"upgrade", "fine", "compact", "max", "leadfix", "resume"}
 
 
 class JobDeferred(JobCancelled):
