@@ -2638,21 +2638,85 @@ def is_japanese(text: str) -> bool:
     return kana >= 3 and kana >= 0.15 * (kana + han)
 
 
+_S2TW = None
+_SIMP_CACHE: dict = {}
+# 「回」在台灣幾乎都寫「回」；OpenCC 會把「回路」「回响」等詞換成「迴」，連「擠回路邊」也被斷成「擠／迴路／邊」。
+# 只有這些詞照慣例保留「迴」，其他一律改回原本的「回」
+_HUI_KEEP = ("輪迴", "巡迴", "迂迴", "迴旋", "迴盪", "迴蕩", "迴響", "迴廊", "迴避", "迴轉", "迴紋", "迴腸",
+             "千迴百轉", "百轉千迴", "峰迴路轉", "迴光返照", "迴音")
+
+
+def _s2tw():
+    global _S2TW
+    if _S2TW is None:
+        from opencc import OpenCC
+        for conf in ("s2tw", "s2tw.json"):
+            try:
+                _S2TW = OpenCC(conf)
+                break
+            except Exception:
+                continue
+    return _S2TW
+
+
+def _has_simplified(line: str, cc) -> bool:
+    """這一行有沒有簡體字（單一個字轉換後會變的字，例如「说」「们」）。全是繁體或中簡共用字的行就不轉。"""
+    for ch in line:
+        if not ("\u3400" <= ch <= "\u9fff"):
+            continue
+        v = _SIMP_CACHE.get(ch)
+        if v is None:
+            v = _SIMP_CACHE[ch] = cc.convert(ch) != ch
+        if v:
+            return True
+    return False
+
+
+def fix_hui(src: str, out: str) -> str:
+    """轉換前是「回」、轉換後變成「迴」的地方改回「回」（保留「輪迴」「巡迴」這類慣用「迴」的詞）。"""
+    if "迴" not in out or len(src) != len(out):
+        return out
+    keep = set()
+    for w in _HUI_KEEP:
+        for m in re.finditer(w, out):
+            keep.update(range(m.start(), m.end()))
+    return "".join("回" if (c == "迴" and src[i] == "回" and i not in keep) else c for i, c in enumerate(out))
+
+
 def to_taiwan(text: str) -> str:
     if is_japanese(text):
         return text
     try:
-        from opencc import OpenCC
+        cc = _s2tw()
     except ImportError:
         return text
+    if cc is None:
+        return text
     # 只做簡體→繁體的字形轉換（s2tw）。以前用的 s2twp 還會把詞換成台灣慣用語
-    # （例如「信息→資訊」「出租車→計程車」），會改到歌詞原本的用字，所以不用
-    for conf in ("s2tw", "s2tw.json"):
-        try:
-            return OpenCC(conf).convert(text)
-        except Exception:
+    # （例如「信息→資訊」「出租車→計程車」），會改到歌詞原本的用字，所以不用。
+    # 2.3.6：一行一行看，本來就是繁體的行完全不動（線上歌詞很多已經是繁體，
+    # 再轉一次反而會被詞庫改字，例如「擠回路邊」→「擠迴路邊」）；有簡體字的行才轉
+    out = []
+    for line in text.split("\n"):
+        if not _has_simplified(line, cc):
+            out.append(line)
             continue
-    return text
+        try:
+            out.append(fix_hui(line, cc.convert(line)))
+        except Exception:
+            out.append(line)
+    return "\n".join(out)
+
+
+def fix_hui_text(text: str) -> str:
+    """修正舊版已經存下來的「迴」（2.3.6 以前轉換時誤改的）：沒有對照的原文，只能看詞。"""
+    if "迴" not in text:
+        return text
+    keep = set()
+    for w in _HUI_KEEP:
+        for m in re.finditer(w, text):
+            keep.update(range(m.start(), m.end()))
+    return "".join("回" if (c == "迴" and i not in keep) else c for i, c in enumerate(text))
 
 
 def _whisper_model(cfg):

@@ -2121,6 +2121,53 @@ def watch_parent() -> None:
     threading.Thread(target=wait, daemon=True).start()
 
 
+def fix_hui_library() -> None:
+    """2.3.6：舊版把歌詞轉繁體時，會把「回」誤改成「迴」（例如「擠回路邊」→「擠迴路邊」）。
+    已經存下來的歌詞和線上歌詞候選改回「回」（「輪迴」「巡迴」這類慣用「迴」的詞不動），做一次就留記號。"""
+    flag = P.ROOT / ".hui_fixed"
+    if flag.exists():
+        return
+    n = 0
+    try:
+        dirs = [d for d in P.LIB.iterdir() if d.is_dir()]
+    except OSError:
+        return
+    for d in dirs:
+        try:
+            changed = False
+            for f in d.glob("lyrics*.lrc"):
+                t = f.read_text("utf-8")
+                if "迴" in t and not P.is_japanese(t):
+                    t2 = P.fix_hui_text(t)
+                    if t2 != t:
+                        P.atomic_write_text(f, t2)
+                        changed = True
+            cf = d / "lyrics_candidates.json"
+            if cf.exists():
+                raw = cf.read_text("utf-8")
+                c = json.loads(raw)
+                hit = False
+                for x in c if isinstance(c, list) else []:
+                    for k in ("synced", "plain", "preview"):
+                        v = x.get(k)
+                        if isinstance(v, str) and "迴" in v and not P.is_japanese(v):
+                            v2 = P.fix_hui_text(v)
+                            if v2 != v:
+                                x[k] = v2
+                                hit = True
+                if hit:
+                    P.atomic_write_text(cf, json.dumps(c, ensure_ascii=False))
+            n += changed
+        except Exception as e:
+            P.log_error("fix_hui_library", e)
+    if n:
+        print(f"[lyrics] {n} 首歌的歌詞把誤轉的「迴」改回「回」", flush=True)
+    try:
+        flag.write_text("1", "utf-8")
+    except OSError:
+        pass
+
+
 def remove_duet_leftovers() -> None:
     """1.7.0 測試版的「男女對唱」已經拿掉：清掉它留下的模型（約 530 MB）、每首歌的男聲／女聲軌與聲部標記。
     只需要做一次，做完留一個記號，之後啟動不用再掃整個歌曲庫。"""
@@ -2396,6 +2443,7 @@ def main():
     threading.Thread(target=queue_saver, daemon=True, name="queue-saver").start()
     threading.Thread(target=unfinished_sweep, daemon=True, name="unfinished").start()
     threading.Thread(target=remove_duet_leftovers, daemon=True, name="cleanup").start()
+    threading.Thread(target=fix_hui_library, daemon=True, name="fix-hui").start()
     threading.Thread(target=P.clear_false_recheck, daemon=True, name="recheck").start()
     threading.Thread(target=check_update, daemon=True, name="update").start()
     url = f"http://{HOST}:{PORT}"
