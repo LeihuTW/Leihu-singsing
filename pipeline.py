@@ -4265,6 +4265,138 @@ def search_kugou(query: str, limit: int = 5) -> list[dict]:
     return out
 
 
+# ── 2.3.6：修正 11/13 以前用 s2twp 轉繁體留下的用詞錯誤 ─────────────────────────────
+# s2twp 除了轉字形，還會把詞換成台灣「電腦用語」：窗口→視窗、打開→開啟、循環→迴圈、支持→支援、
+# 保存→儲存、信息→資訊……歌詞裡的「窗口」「打開」就被改壞。舊的轉換結果沒有留原文，
+# 所以重新抓一次當初套用的那份線上歌詞原文，比對「舊轉法」和「現在的轉法」差在哪幾個詞，
+# 只把歌詞檔裡還是舊轉法的那幾處改回來（使用者調過的時間、改過的字不會動）。
+
+def has_tw_terms(text: str) -> bool:
+    """文字裡有沒有 s2twp 會換成的台灣用語（例如「視窗」「開啟」「迴圈」）。"""
+    try:
+        from opencc import OpenCC
+        return OpenCC("tw2sp").convert(text) != OpenCC("tw2s").convert(text)
+    except Exception:
+        return False
+
+
+def fetch_lyric_by_id(cand: dict) -> str:
+    """依候選的 id 重新抓歌詞原文（還沒轉繁體的）。抓不到回傳空字串。"""
+    import base64
+    import urllib.parse
+    cid = str(cand.get("id") or "")
+    src, _, key = cid.partition(":")
+    if src == "lrclib":
+        it = _http_json(f"https://lrclib.net/api/get/{key}", timeout=12) or {}
+        return clean_lrc(it.get("syncedLyrics") or "") or (it.get("plainLyrics") or "")
+    if src == "netease":
+        lyr = _http_json(f"https://music.163.com/api/song/lyric?id={key}&lv=1&kv=1&tv=-1",
+                         {"Referer": "https://music.163.com/"}) or {}
+        return clean_lrc((lyr.get("lrc") or {}).get("lyric") or "")
+    if src == "kugou":
+        dur = int(float(cand.get("duration") or 0))
+        cands = (_http_json("http://krcs.kugou.com/search?" + urllib.parse.urlencode(
+            {"ver": 1, "man": "yes", "client": "mobi", "keyword": "", "duration": dur * 1000, "hash": key})) or {}
+        ).get("candidates") or []
+        if not cands:
+            return ""
+        c = cands[0]
+        lyr = _http_json("http://lyrics.kugou.com/download?" + urllib.parse.urlencode(
+            {"ver": 1, "client": "pc", "id": c["id"], "accesskey": c["accesskey"], "fmt": "lrc", "charset": "utf8"})) or {}
+        raw = base64.b64decode(lyr.get("content") or "").decode("utf-8", "replace")
+        return clean_lrc(raw, cand.get("track") or "", cand.get("artist") or "")
+    return ""
+
+
+def twp_fix_pairs(raw: str) -> list[tuple[str, str]]:
+    """原文 → (舊轉法的片段, 現在轉法的片段)。片段前後各帶 2 個字，避免改到別處同樣的詞。"""
+    from opencc import OpenCC
+    old_cc = OpenCC("s2twp")
+    pairs: dict = {}
+    for line in raw.splitlines():
+        text = re.sub(r"\[[^\]]*\]", "", line).strip()
+        if not text or is_japanese(text) or not re.search(r"[\u4e00-\u9fff]", text):
+            continue
+        a, b = old_cc.convert(text), to_taiwan(text)
+        if a == b:
+            continue
+        if len(a) != len(b):          # 長度不同（很少見）：整句對整句
+            pairs[a] = b
+            continue
+        diff = [i for i in range(len(a)) if a[i] != b[i]]
+        spans, st = [], diff[0]
+        for x, y in zip(diff, diff[1:] + [None]):
+            if y is None or y > x + 2:   # 隔太遠的分成不同片段
+                spans.append((st, x + 1))
+                if y is not None:
+                    st = y
+        for i1, i2 in spans:
+            pa, pb = a[max(0, i1 - 2):i2 + 2], b[max(0, i1 - 2):i2 + 2]
+            pairs[pa] = pb
+    return sorted(pairs.items(), key=lambda kv: -len(kv[0]))
+
+
+def apply_pairs(text: str, pairs) -> str:
+    for a, b in pairs:
+        text = text.replace(a, b)
+    return text
+
+
+def _applied_candidate(d: Path) -> dict | None:
+    """找出這首歌當初套用的是哪一份線上歌詞候選（跟歌詞檔裡的句子比對）。"""
+    cf = d / "lyrics_candidates.json"
+    lf = d / "lyrics_online.lrc"
+    if not lf.exists():
+        lf = d / "lyrics.lrc"
+    if not cf.exists() or not lf.exists():
+        return None
+    cands = json.loads(cf.read_text("utf-8"))
+    mine = [l["text"].strip() for l in parse_lrc(lf.read_text("utf-8")) if l["text"].strip()]
+    if not mine or not isinstance(cands, list):
+        return None
+    best, score = None, 0.0
+    for c in cands:
+        theirs = {re.sub(r"\[[^\]]*\]", "", x).strip() for x in (c.get("synced") or c.get("plain") or "").splitlines()}
+        sc = sum(1 for m in mine if m in theirs) / len(mine)
+        if sc > score:
+            best, score = c, sc
+    return best if score >= 0.5 else None
+
+
+def twp_fix_song(d: Path) -> int:
+    """修正一首歌的舊轉法用詞，回傳改了幾處（0 = 不用改／抓不到原文）。"""
+    files = [f for f in (d / "lyrics.lrc", d / "lyrics_online.lrc") if f.exists()]
+    texts = {f: f.read_text("utf-8") for f in files}
+    if not any(has_tw_terms(t) for t in texts.values()):
+        return 0
+    cand = _applied_candidate(d)
+    if not cand:
+        return 0
+    raw = fetch_lyric_by_id(cand)
+    if not raw:
+        return 0
+    pairs = twp_fix_pairs(raw)
+    if not pairs:
+        return 0
+    n = 0
+    for f, t in texts.items():
+        t2 = apply_pairs(t, pairs)
+        if t2 != t:
+            n += sum(t.count(a) for a, _ in pairs)
+            atomic_write_text(f, t2)
+    cf = d / "lyrics_candidates.json"
+    try:
+        cands = json.loads(cf.read_text("utf-8"))
+        for c in cands:
+            for k in ("synced", "plain", "preview"):
+                if isinstance(c.get(k), str):
+                    c[k] = apply_pairs(c[k], pairs)
+        atomic_write_text(cf, json.dumps(cands, ensure_ascii=False))
+    except Exception:
+        pass
+    return n
+
+
 def recognized_text(d: Path) -> str:
     p = d / "lyrics_auto.lrc"
     return "\n".join(l["text"] for l in parse_lrc(p.read_text("utf-8"))) if p.exists() else ""
