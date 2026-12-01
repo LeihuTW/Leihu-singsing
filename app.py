@@ -2282,6 +2282,11 @@ def _lead_fix_scan() -> None:
             if any(jobs.find("process", sid, lb) for lb in ("upgrade", "max", "fine", "all", "youtube", "leadfix", "resume")):
                 continue
             d = P.song_dir(sid)
+            if (s.get("lead_fix") or 0) < 3 and (s.get("lead_fix_sec") or 0) > 0:
+                # 2.3.6：以前搬過的歌，先檢查有沒有把沒歌詞的間奏、尾奏誤搬到主唱（背景、直播中暫停）
+                jobs.submit("process", sid, P.lead_fix_job(sid, after=prerender_key), label="leadfix")
+                time.sleep(0.5)
+                continue
             try:
                 lead = P.read_audio(P.stem_path(d, "lead"), sr=P.PITCH_SR, mono=True)
                 back = P.read_audio(P.stem_path(d, "back"), sr=P.PITCH_SR, mono=True)

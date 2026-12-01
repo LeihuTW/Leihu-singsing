@@ -1813,7 +1813,8 @@ def harmony_ratio(d: Path) -> float | None:
     return round(float(np.sqrt(np.sum(br[voiced] ** 2) / np.sum(lr[voiced] ** 2))), 3)
 
 
-LEAD_FIX_V = 2   # 主唱補回的判斷方式版本：改了判斷方式就加一，舊歌會重新檢查一次
+LEAD_FIX_V = 3   # 主唱補回的判斷方式版本：改了判斷方式就加一，舊歌會重新檢查一次
+# 3（2.3.6）：整段搬回只算有歌詞的地方；沒有歌詞的間奏、前奏、尾奏不搬（以前會被搬到主唱，關掉主唱時那段跟著變小聲）
 SPLIT_NOTE = "主唱和合音可能沒分好"
 
 
@@ -1832,10 +1833,21 @@ def _lyric_spans(d: Path) -> list[tuple[float, float]]:
         if not tx or re.fullmatch(r"[（(].*[)）]", tx) or ":" in tx[:8] or "：" in tx[:8]:
             continue   # 空白、整句括號、「作詞：」這類資訊行
         end = rows[i + 1]["t"] if i + 1 < len(rows) else r["t"] + 5
-        end = min(end, r["t"] + 8)
+        # 2.3.6：依字數估這句大概唱多久，句子後面接間奏時不會把間奏也算進這句
+        cjk = len(re.findall(r"[\u3040-\u30ff\u3400-\u9fff\uac00-\ud7af]", tx))
+        words = len(re.findall(r"[A-Za-z']+", tx))
+        end = min(end, r["t"] + 8, r["t"] + 1.5 + 0.5 * cjk + 0.45 * words)
         if end - r["t"] >= 1.0:
             out.append((r["t"], end))
     return out
+
+
+def _span_mask(spans, n: int, pad: float = 0.0) -> np.ndarray:
+    """每 0.1 秒一格：這格在不在歌詞句子裡（前後多算 pad 秒）。"""
+    m = np.zeros(n, dtype=bool)
+    for st, en in spans or []:
+        m[max(0, int((st - pad) * 10)):min(n, int((en + pad) * 10) + 1)] = True
+    return m
 
 
 def _lead_gap_gain(lead_m: np.ndarray, back_m: np.ndarray, sr: int,
@@ -1860,7 +1872,10 @@ def _lead_gap_gain(lead_m: np.ndarray, back_m: np.ndarray, sr: int,
     if ref <= 1e-5:
         return None, 0.0, stats
     blk = np.zeros(len(ls), dtype=np.float32)
-    cand = (bs > 0.12 * ref) & (ls < 0.1 * bs)
+    if not spans:
+        return None, 0.0, stats   # 2.3.6：沒有歌詞時間就不搬（分不出是唱歌詞還是間奏的和聲、樂器）
+    sung = _span_mask(spans, len(ls), pad=0.5)
+    cand = (bs > 0.12 * ref) & (ls < 0.1 * bs) & sung
     i = 0
     while i < len(cand):
         if not cand[i]:
@@ -1930,12 +1945,58 @@ def fix_lead_gaps(d: Path) -> float:
     return sec
 
 
+def undo_misplaced_lead(d: Path) -> float:
+    """2.3.6：以前（主唱補回第 2 版）會把沒有歌詞的間奏、前奏、尾奏整段搬到主唱，
+    關掉主唱時那段就跟著不見。被搬過的地方合音軌會是完全無聲，找出這些地方裡不在歌詞句子內的，
+    把聲音從主唱搬回合音。回傳搬回幾秒。"""
+    lp, bp = stem_path(d, "lead"), stem_path(d, "back")
+    if not lp.exists() or not bp.exists():
+        return 0.0
+    lead, back = read_audio(lp), read_audio(bp)
+    n = min(lead.shape[-1], back.shape[-1])
+    lead, back = lead[..., :n], back[..., :n]
+    H = SR // 10
+    F = n // H
+    if F < 50:
+        return 0.0
+    bmax = np.abs(back[..., :F * H]).reshape(-1, F, H).max(axis=(0, 2)) if back.ndim == 2 \
+        else np.abs(back[:F * H]).reshape(F, H).max(axis=1)
+    lm = lead.mean(axis=0) if lead.ndim == 2 else lead
+    lr = np.sqrt(np.mean(lm[:F * H].reshape(F, H) ** 2, axis=1))
+    ref = float(np.percentile(lr, 95)) or 1e-4
+    moved = (bmax < 1e-6) & (lr > max(1e-4, 0.03 * ref))
+    undo = moved & ~_span_mask(_lyric_spans(d), F, pad=0.5)
+    blk = np.zeros(F, dtype=np.float32)
+    i = 0
+    while i < F:
+        if not undo[i]:
+            i += 1
+            continue
+        j = i
+        while j < F and undo[j]:
+            j += 1
+        if j - i >= 5:   # 0.5 秒以上才算
+            blk[max(0, i - 3):min(F, j + 3)] = 1.0   # 連當初 0.3 秒的淡入淡出一起搬回
+        i = j
+    sec = float((blk > 0).sum()) / 10
+    if sec < 1.0:
+        return 0.0
+    fade = np.convolve(blk, np.ones(3) / 3, "same")
+    g = np.interp(np.arange(n), np.arange(F) * H + H / 2, fade).astype(np.float32)
+    save_stem(d, "back", back + lead * g)
+    save_stem(d, "lead", lead * (1 - g))
+    print(f"[separate] {d.name}：{sec:.0f} 秒沒有歌詞的段落之前被搬到主唱，已搬回合音", flush=True)
+    return sec
+
+
 def lead_fix_job(song_id: str, after=None):
-    """舊歌：主唱被分到合音的段落搬回主唱，再重新分析旋律（不用重新分離）。"""
+    """舊歌：主唱被分到合音的段落搬回主唱，再重新分析旋律（不用重新分離）。
+    2.3.6：先把以前誤搬到主唱的間奏、尾奏搬回合音，再用新的判斷檢查一次。"""
     def run(report):
         d = song_dir(song_id)
         report("檢查主唱有沒有被分到合音", 0.05)
-        if fix_lead_gaps(d) > 0:
+        undone = undo_misplaced_lead(d)
+        if fix_lead_gaps(d) > 0 or undone > 0:
             step_pitch(d, load_config(), report)
             if after:
                 after(song_id)
@@ -1943,8 +2004,13 @@ def lead_fix_job(song_id: str, after=None):
 
 
 def _lrc_stamp(d: Path) -> float:
-    p = d / "lyrics.lrc"
-    return round(p.stat().st_mtime, 1) if p.exists() else 0.0
+    """歌詞「時間」的指紋：只改字（例如修正轉繁體的用字）不算換歌詞，不用重新檢查主唱。"""
+    import zlib
+    spans = _lyric_spans(d)
+    if not spans:
+        return 0.0
+    key = ",".join(f"{round(a * 2)}-{round(b * 2)}" for a, b in spans)
+    return float(zlib.crc32(key.encode()))
 
 
 def lead_fix_needed(meta: dict) -> bool:
