@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>雷虎練唱台 2.3.5 使用說明</title>
+<title>雷虎練唱台 2.3.6 使用說明</title>
 <link rel="icon" href="/static/icon.ico">
 <style>
 /* 和程式本體同一套色彩：冷色控台底、琥珀色是原唱旋律、藍色是你的聲音 */
@@ -54,7 +54,7 @@ th { color: var(--muted); font-weight: 600; font-size: 13px; }
 <body>
 <div class="wrap">
   <div class="top"><a href="/" id="back">← 回到雷虎練唱台</a></div>
-  <h1>雷虎練唱台 <span class="ver">2.3.5</span></h1>
+  <h1>雷虎練唱台 <span class="ver">2.3.6</span></h1>
 
   <section id="copyright" class="note legal" aria-labelledby="copyright-h">
     <h2 id="copyright-h">版權與使用聲明</h2>
@@ -90,7 +90,7 @@ th { color: var(--muted); font-weight: 600; font-size: 13px; }
 
   <h2 id="install">安裝</h2>
   <ol>
-    <li>雙擊 <code>雷虎練唱台2.3.5.exe</code>（從 GitHub 下載的檔名是 <code>LeihuLiantai-2.3.5-Setup.exe</code>）。已經裝過舊版的，直接安裝新版即可，歌曲庫和設定會保留。1.6.7 起，有新版本時畫面上方會出現「有新版 x.y.z，點這裡更新」，按兩次確認後會自動下載、核對檔案並安裝，裝好自動重新開啟（處理中的工作會中斷）。</li>
+    <li>雙擊 <code>雷虎練唱台2.3.6.exe</code>（從 GitHub 下載的檔名是 <code>LeihuLiantai-2.3.6-Setup.exe</code>）。已經裝過舊版的，直接安裝新版即可，歌曲庫和設定會保留。1.6.7 起，有新版本時畫面上方會出現「有新版 x.y.z，點這裡更新」，按兩次確認後會自動下載、核對檔案並安裝，裝好自動重新開啟（處理中的工作會中斷）。</li>
     <li>如果出現藍色的「Windows 已保護您的電腦」，按「其他資訊」，再按「仍要執行」。這是因為安裝程式沒有付費的數位簽章，不是病毒警告。</li>
     <li>選安裝位置（預設即可，不需要系統管理員權限），按「安裝」。</li>
     <li>如果這台電腦裝過雷虎練唱台，會先詢問：
@@ -442,6 +442,15 @@ th { color: var(--muted); font-weight: 600; font-size: 13px; }
   <p>Windows 設定 → 應用程式 → 找到「雷虎練唱台」→ 解除安裝。過程中會問你要不要保留歌曲庫；選「否」就只移除程式，歌曲和錄音會留下來。</p>
 
   <h2 id="changes">版本紀錄</h2>
+  <h3>2.3.6</h3>
+  <p><b>問題修正</b></p>
+  <ul>
+    <li>修正部分歌曲處理後，沒有主唱的間奏、前奏、尾奏在關掉或調小主唱時跟著變小聲：「主唱被分到合音時搬回主唱」現在只搬有歌詞、正在唱的地方。之前被誤搬的歌，更新後會在背景自動把那些段落搬回合音（直播中暫停）</li>
+    <li>修正已經精細處理過的歌，重開練唱台後又被排進處理：只改歌詞的字不會再重新檢查主唱</li>
+    <li>修正歌詞轉繁體時把用詞改成電腦用語，例如「窗口」變「視窗」、「打開」變「開啟」、「循環」變「迴圈」、「支持」變「支援」：現在只轉字形不改用詞，本來就是繁體的句子也不會再轉一次。舊版抓的歌詞會在背景重新比對原文，自動改回來（你自己改過的字和時間不會動）</li>
+    <li>修正「擠回路邊」這類句子被轉成「擠迴路邊」：「回」不再被改成「迴」（輪迴、巡迴這類詞照舊），舊歌詞也會自動改回</li>
+    <li>之前處理到一半中斷、音檔已經下載好卻沒處理完的歌，開程式後會自動補做（直播中暫停）</li>
+  </ul>
   <h3>2.3.5</h3>
   <p><b>新功能</b></p>
   <ul>
@@ -856,7 +865,7 @@ th { color: var(--muted); font-weight: 600; font-size: 13px; }
     <li class="yt-only">初版：AI 分離主唱／合音／伴奏、旋律分析、歌詞辨識與台灣繁體轉換、升降 KEY 與變速、A–B 循環、麥克風即時音高與錄音評分、YouTube 匯入、Claude 歌詞對齊與練習建議、用量與費用顯示、歌詞匯出（LRC／SRT／TXT）、顯示卡加速、桌面程式與安裝程式</li>
   </ul>
 
-  <p class="lede" style="margin-top:40px">雷虎練唱台 2.3.5</p>
+  <p class="lede" style="margin-top:40px">雷虎練唱台 2.3.6</p>
 </div>
 <script>
   // 直接用瀏覽器開啟這份說明時，隱藏「回到程式」的連結
