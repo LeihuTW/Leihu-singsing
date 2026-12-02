@@ -201,6 +201,7 @@ main { padding: 20px; max-width: 1280px; margin: 0 auto; }
 .pop.menu hr { border: 0; border-top: 1px solid var(--line); margin: 4px 2px; }
 .adj-row { display: none; flex-wrap: wrap; gap: 6px; align-items: center; padding: 8px 14px; border-top: 1px solid var(--line); background: var(--shade); }
 body.adj .adj-row, body.live .adj-row { display: flex; }
+body:not(.live) #lv-flag { display: none; }   /* 平常用播放列上的「歌詞待修」，直播模式才用微調列這顆 */
 #adj-btn.on { background: var(--accent); color: var(--accent-ink); border-color: var(--accent); }
 .rp-opts { border: 0; margin: 0; padding: 0; display: grid; gap: 8px; }
 .rp-opt { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 10px; align-items: start; padding: 12px; border: 1px solid var(--line); border-radius: 10px; cursor: pointer; }
