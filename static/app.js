@@ -821,12 +821,12 @@ function renderLiveSongs(box, list) {
   box.appendChild(frag);
 }
 
-/* 2.3.7：刪除收進每首歌的「更多…」：3 秒內再選一次才真的刪 */
+/* 刪除：3 秒內再按一次才真的刪 */
 const delArmed = {};
 async function delSong(s) {
   if (!delArmed[s.id]) {
     delArmed[s.id] = setTimeout(() => delete delArmed[s.id], 3000);
-    toast(`要刪除「${s.title}」嗎？3 秒內再選一次「刪除這首…」就會刪除`, 3000);
+    toast(`要刪除「${s.title}」嗎？3 秒內再按一次「刪除」就會刪除`, 3000);
     return;
   }
   clearTimeout(delArmed[s.id]); delete delArmed[s.id];
@@ -898,15 +898,15 @@ function renderSongs() {
         ${st.pitch ? "" : `<button data-a="prio" title="把這首排到處理佇列最前面，下一首就處理它">優先處理</button>`}
         <button class="primary" data-a="open" ${st.pitch ? "" : "disabled"}>練唱</button>
         <select class="catsel" data-a="cat" aria-label="分類"></select>
-        <select data-a="redo" aria-label="更多">
-          <option value="">更多…</option>
-          <option value="edit">編輯歌曲資訊</option>
-          ${st.pitch ? "" : `<option value="prio">優先處理（排到佇列最前面）</option>`}
-          <option value="rp">重新分離（高品質／合唱歌）…</option>
-          <option value="lyrics">只重新辨識歌詞</option>
-          <option value="pitch">只重新分析旋律</option>
-          <option value="del">刪除這首…</option>
+        <button data-a="rename">編輯資訊</button>
+        <select data-a="redo" aria-label="重新分離">
+          <option value="">重新分離…</option>
+          <option value="max">高品質分離</option>
+          ${s.vocal_mode === "all"
+            ? `<option value="solo">改回一般歌（只用主唱分析）</option>`
+            : `<option value="group">合唱歌分離（多人輪流唱）</option>`}
         </select>
+        <button class="ghost danger" data-a="del">刪除</button>
       </div>
       ${(s.notes || []).map(n => `<div class="note"></div>`).join("")}`;
     $(".t", el).textContent = s.title;
@@ -915,7 +915,8 @@ function renderSongs() {
     if (s.artist) sub.append(s.artist);
     if (s.key) { const k = document.createElement("span"); k.className = "k"; k.textContent = `KEY ${s.key > 0 ? "+" : ""}${s.key}`; sub.append(k); }
     sub.hidden = !s.artist && !s.key;
-    $$(".note", el).forEach((n, i) => (n.textContent = s.notes[i]));
+    $$(".note", el).forEach((n, i) => (n.textContent = s.notes[i]
+      .replace(/(歌曲庫)?「(重新處理|更多…) → 只重新辨識歌詞」/g, "練唱畫面歌詞面板的「重新辨識歌詞」")));   // 2.3.7：舊說明裡的選單名稱
     if (LIB.q && LIB.snip[s.id]) {   // 搜歌詞：顯示符合的那一句
       const sn = document.createElement("div"); sn.className = "lyr-snip"; sn.textContent = `歌詞：「${LIB.snip[s.id]}」`;
       $(".sub", el).after(sn);
@@ -953,8 +954,6 @@ function renderSongs() {
       const v = e.target.value; e.target.value = "";
       if (!v) return;
       try {
-        if (v === "edit") return openEdit(s);
-        if (v === "del") return delSong(s, e.target);
         if (v === "prio") return prioritize(s.id);
         if (v === "rp") return openReprocess(s);
         if (v === "max") await reprocessMax(s.id);
@@ -964,6 +963,8 @@ function renderSongs() {
       }
       catch (err) { toast(err.message); }
     };
+    $('[data-a="rename"]', el).onclick = () => openEdit(s);
+    $('[data-a="del"]', el).onclick = () => delSong(s);
     if (LIB.q && !(LIB.hits ? LIB.hits.has(s.id) : true)) el.classList.add("similar");
     box.appendChild(el);
   }

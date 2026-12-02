@@ -4071,7 +4071,7 @@ def process_song(song_id: str, steps: list[str], cfg_override: dict | None = Non
                 with _META_LOCK:   # 讀出到寫回之間不讓別的執行緒改這首歌的資料
                     meta = read_meta(d)
                     meta["notes"] = [x for x in meta.get("notes", []) if "歌詞" not in x] + [
-                        "已停止辨識歌詞。可以在練唱畫面貼上或搜尋歌詞，或用歌曲庫「更多… → 只重新辨識歌詞」再試一次。"]
+                        "已停止辨識歌詞。可以在練唱畫面貼上或搜尋歌詞，或用練唱畫面歌詞面板的「重新辨識歌詞」再試一次。"]
                     write_meta(d, meta)
                 raise
             except Exception as e:
@@ -4147,7 +4147,7 @@ def search_lyrics_later(d: Path, cfg: dict, apply_first: bool = False) -> None:
         except Exception as e:
             traceback.print_exc()   # 沒有網路或網站不通時，維持辨識結果
             if apply_first and d.exists():
-                _lyrics_note(d, f"線上歌詞搜尋失敗（{e}）。可以在練唱畫面按「搜尋線上歌詞」再試一次，或用歌曲庫「更多… → 只重新辨識歌詞」自動辨識。")
+                _lyrics_note(d, f"線上歌詞搜尋失敗（{e}）。可以在練唱畫面按「搜尋線上歌詞」再試一次，或用練唱畫面歌詞面板的「重新辨識歌詞」自動辨識。")
     _LYRICS_POOL.submit(run)
 
 
@@ -4703,7 +4703,7 @@ def find_and_store_candidates(d: Path, cfg: dict, check=None, apply_first: bool 
         return
     if not likely:
         _lyrics_note(d, "沒有找到相符的線上歌詞。" + ("可以在練唱畫面的「搜尋線上歌詞」看看其他候選、" if cands else "可以在練唱畫面")
-                     + "貼上歌詞，或用歌曲庫「更多… → 只重新辨識歌詞」自動辨識。")
+                     + "貼上歌詞，或用練唱畫面歌詞面板的「重新辨識歌詞」自動辨識。")
         return
     c = likely[0]
     _, how = apply_candidate(d, c)
