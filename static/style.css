@@ -126,6 +126,7 @@ main { padding: 20px; max-width: 1280px; margin: 0 auto; }
 .song.similar { opacity: .85; }
 .song .m { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; color: var(--muted); font-size: 12px; }
 .song .acts { display: flex; gap: 6px; flex-wrap: wrap; justify-content: flex-end; }
+.song .acts select[data-a="redo"] { flex: 0 0 auto; width: 7.5em; }
 .song .note { grid-column: 1 / -1; font-size: 12px; color: var(--bad); }
 .num { font-family: var(--mono); font-variant-numeric: tabular-nums; }
 .empty { padding: 40px 0; text-align: center; color: var(--muted); }
@@ -178,6 +179,34 @@ main { padding: 20px; max-width: 1280px; margin: 0 auto; }
   display: flex; align-items: center; gap: 10px; flex-wrap: wrap; padding: 10px 14px; border-top: 1px solid var(--line);
 }
 .transport .seek { flex: 1 1 200px; min-width: 120px; }
+/* 2.3.7：第二列（KEY、速度、聲音模式、循環、顯示、調整歌詞、⋯）與歌詞微調列 */
+.transport2 { border-top: 0; padding-top: 0; }
+.seg { display: inline-flex; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; }
+.seg button { border: 0; border-radius: 0; }
+.seg button + button { border-left: 1px solid var(--line); }
+.seg button.on { background: var(--accent); color: var(--accent-ink); }
+.pop-wrap { position: relative; display: inline-flex; }
+.pop { position: absolute; right: 0; bottom: calc(100% + 6px); z-index: 30; min-width: 320px; display: grid; gap: 10px;
+  padding: 12px 14px; background: var(--panel); border: 1px solid var(--line); border-radius: 10px; box-shadow: 0 10px 28px rgba(0,0,0,.18); }
+.pop[hidden] { display: none; }
+.pop.down { bottom: auto; top: calc(100% + 6px); left: 0; right: auto; }
+.pop-row { display: flex; justify-content: space-between; align-items: center; gap: 14px; font-size: 13px; color: var(--muted); }
+.pop-row[hidden] { display: none; }
+.pop-row .row { justify-content: flex-end; }
+.pop-row input[type=range] { width: 140px; }
+.pop.menu { min-width: 200px; padding: 6px; gap: 2px; }
+.pop.menu button { width: 100%; text-align: left; justify-content: flex-start; background: transparent; border-color: transparent; }
+.pop.menu button:hover { background: var(--shade); }
+.pop.menu button.on { background: var(--shade); color: var(--ink); font-weight: 600; }
+.pop.menu hr { border: 0; border-top: 1px solid var(--line); margin: 4px 2px; }
+.adj-row { display: none; flex-wrap: wrap; gap: 6px; align-items: center; padding: 8px 14px; border-top: 1px solid var(--line); background: var(--shade); }
+body.adj .adj-row, body.live .adj-row { display: flex; }
+#adj-btn.on { background: var(--accent); color: var(--accent-ink); border-color: var(--accent); }
+.rp-opts { border: 0; margin: 0; padding: 0; display: grid; gap: 8px; }
+.rp-opt { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 10px; align-items: start; padding: 12px; border: 1px solid var(--line); border-radius: 10px; cursor: pointer; }
+.rp-opt:has(input:checked) { border-color: var(--accent); box-shadow: inset 0 0 0 1px var(--accent); }
+.rp-opt input { margin-top: 4px; }
+.rp-opt > span { display: grid; gap: 2px; }
 .grp { display: inline-flex; align-items: center; gap: 4px; }
 .grp label { font-size: 12px; color: var(--muted); }
 .keyval { min-width: 34px; text-align: center; font-family: var(--mono); font-weight: 600; }
@@ -414,6 +443,8 @@ body.live .stage .lyr-prev { font-size: calc(22px * var(--ls)); }
 body.live .stage .lyr-now { font-size: calc(clamp(32px, 4.6vw, 60px) * var(--ls)); align-self: center; }
 body.live .stage .lyr-next { font-size: calc(24px * var(--ls)); }
 body.live .transport > .grp:not(:has(#key-sel)), body.live #skip-intro, body.live .transport > label.hint { display: none; }
+body.live .transport2 > :not(.grp:has(#key-sel)) { display: none; }
+body.live .transport2 { padding-top: 10px; border-top: 1px solid var(--line); }
 body.live .live-bar { display: grid; gap: 8px; background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 10px 12px; }
 body.live .live-bar .row { flex-wrap: wrap; gap: 6px; align-items: center; }
 .lv-vol { display: inline-flex; align-items: center; gap: 6px; margin-left: 8px; }
@@ -492,3 +523,6 @@ body:not(.yt-on) .yt-only { display: none !important; }
 
 /* 2.3.4：左上角標誌 */
 .logo-mark { width: 26px; height: 26px; vertical-align: -6px; margin-right: 8px; }
+
+/* 2.3.7：設定 › 處理品質 */
+.qual-box { display: grid; gap: 4px; padding: 10px 12px; border: 1px solid var(--line); border-radius: 10px; background: var(--shade); }

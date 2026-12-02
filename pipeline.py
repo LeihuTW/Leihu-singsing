@@ -105,6 +105,9 @@ def load_config() -> dict:
             cfg.update(json.loads(CONFIG_PATH.read_text("utf-8")))
         except Exception:
             pass
+    # 2.3.7：分離品質不再讓使用者選：有顯示卡用高品質，沒有顯示卡自動用標準（分離時會顯示原因）。
+    # 舊設定存的「標準」「高品質」一律當「自動」；直播輕量、最高品質重做這些程式內部的覆寫不受影響
+    cfg["vocal_quality"] = cfg["karaoke_quality"] = "auto"
     return cfg
 
 
@@ -1757,6 +1760,9 @@ def hqv_status() -> dict:
     return dict(HQV_DL)
 
 
+NO_GPU_NOTE = "（沒有偵測到顯示卡，這首用標準模式）"
+
+
 def vocal_model(cfg: dict) -> str:
     """要用的人聲／伴奏分離模型。高品質模型還沒下載好時，這首先用標準模型，模型在背景下載。"""
     q = cfg.get("vocal_quality", "auto")
@@ -2166,8 +2172,15 @@ def separate_uvr(d: Path, cfg: dict, report) -> None:
     vmodel = vocal_model(cfg)
     vhq = vmodel == HQ_VOCAL
     ensure_model(vmodel, _dl_report(report, "人聲分離模型", 0.07))
-    vlabel = "分離人聲與伴奏" + ("（直播中：CPU 輕量處理，下播後自動補做高品質）" if cpu else "") + ("（高品質）" if vhq else "（高品質模型下載中，這首先用標準模型）" if HQV_DL["state"] == "downloading" else "")
+    vlabel = "分離人聲與伴奏" + ("（直播中：CPU 輕量處理，下播後自動補做高品質）" if cpu else "") + ("（高品質）" if vhq else NO_GPU_NOTE if not cpu and not cuda_ok() else "（高品質模型下載中，這首先用標準模型）" if HQV_DL["state"] == "downloading" else "")
     report(vlabel, 0.08)
+    if not vhq and not cpu and not cuda_ok():   # 2.3.7：沒有顯示卡自動用標準，歌曲下方也寫出原因
+        with _META_LOCK:
+            meta = read_meta(d)
+            msg = "沒有偵測到顯示卡，這首用標準模式分離（高品質模式需要 NVIDIA 顯示卡）"
+            if msg not in meta.get("notes", []):
+                meta["notes"] = meta.get("notes", []) + [msg]
+                write_meta(d, meta)
     try:
         try:
             outs = _separate(vmodel, stem_path(d, "mix"), tmp, overlap, autocast, vlabel, report, 0.08, 0.26, cpu)
@@ -2206,7 +2219,7 @@ def separate_uvr(d: Path, cfg: dict, report) -> None:
     kara = karaoke_model(cfg)
     hq = kara == HQ_KARAOKE
     waiting = not hq and HQ_DL["state"] == "downloading"
-    label = "把人聲分成主唱與合音" + ("（高品質）" if hq else "（高品質模型下載中，這首先用標準模型）" if waiting else "")
+    label = "把人聲分成主唱與合音" + ("（高品質）" if hq else NO_GPU_NOTE if not cpu and not cuda_ok() else "（高品質模型下載中，這首先用標準模型）" if waiting else "")
     if not hq:
         ensure_model(kara, _dl_report(report, "主唱分離模型", 0.35))
     report(label, 0.35)
@@ -4058,7 +4071,7 @@ def process_song(song_id: str, steps: list[str], cfg_override: dict | None = Non
                 with _META_LOCK:   # 讀出到寫回之間不讓別的執行緒改這首歌的資料
                     meta = read_meta(d)
                     meta["notes"] = [x for x in meta.get("notes", []) if "歌詞" not in x] + [
-                        "已停止辨識歌詞。可以在練唱畫面貼上或搜尋歌詞，或用「重新處理 → 只重新辨識歌詞」再試一次。"]
+                        "已停止辨識歌詞。可以在練唱畫面貼上或搜尋歌詞，或用歌曲庫「更多… → 只重新辨識歌詞」再試一次。"]
                     write_meta(d, meta)
                 raise
             except Exception as e:
@@ -4134,7 +4147,7 @@ def search_lyrics_later(d: Path, cfg: dict, apply_first: bool = False) -> None:
         except Exception as e:
             traceback.print_exc()   # 沒有網路或網站不通時，維持辨識結果
             if apply_first and d.exists():
-                _lyrics_note(d, f"線上歌詞搜尋失敗（{e}）。可以在練唱畫面按「搜尋線上歌詞」再試一次，或用「重新處理 → 只重新辨識歌詞」自動辨識。")
+                _lyrics_note(d, f"線上歌詞搜尋失敗（{e}）。可以在練唱畫面按「搜尋線上歌詞」再試一次，或用歌曲庫「更多… → 只重新辨識歌詞」自動辨識。")
     _LYRICS_POOL.submit(run)
 
 
@@ -4690,7 +4703,7 @@ def find_and_store_candidates(d: Path, cfg: dict, check=None, apply_first: bool 
         return
     if not likely:
         _lyrics_note(d, "沒有找到相符的線上歌詞。" + ("可以在練唱畫面的「搜尋線上歌詞」看看其他候選、" if cands else "可以在練唱畫面")
-                     + "貼上歌詞，或用「重新處理 → 只重新辨識歌詞」自動辨識。")
+                     + "貼上歌詞，或用歌曲庫「更多… → 只重新辨識歌詞」自動辨識。")
         return
     c = likely[0]
     _, how = apply_candidate(d, c)

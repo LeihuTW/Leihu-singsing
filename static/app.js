@@ -116,6 +116,7 @@ $("#nav-lib").onclick = () => show("lib");
 $("#back").onclick = () => show("lib");
 $("#nav-practice").onclick = () => S.song && show("practice");
 $("#nav-about").onclick = () => show("about");
+$("#cfg-about").onclick = () => { $("#settings").hidden = true; show("about"); };
 // 外部網站連結用系統的瀏覽器開啟（桌面程式視窗裡不能直接開別的網站）
 document.addEventListener("click", e => {
   const a = e.target.closest("a[data-ext]");
@@ -292,6 +293,64 @@ function setLive(on) {
   else { document.body.classList.remove("live"); $("#live-toggle").classList.remove("cur"); show(S.song ? "practice" : "lib"); renderSongs(); }
 }
 $("#live-toggle").onclick = () => setLive(!LIVE.on);
+/* 2.3.7：播放列的「顯示 ▾」「⋯」小選單；點外面或按 Esc 關掉 */
+const POPS = [["#disp-btn", "#disp-pop"], ["#more-btn", "#more-pop"], ["#lib-more-btn", "#lib-more-pop"]];
+function closePops(except) {
+  for (const [btn, pop] of POPS) {
+    if (pop === except) continue;
+    $(pop).hidden = true; $(btn).setAttribute("aria-expanded", "false");
+  }
+}
+for (const [btn, pop] of POPS) {
+  $(btn).onclick = e => {
+    e.stopPropagation();
+    const open = $(pop).hidden;
+    closePops(pop);
+    $(pop).hidden = !open; $(btn).setAttribute("aria-expanded", String(open));
+  };
+  $(pop).addEventListener("click", e => e.stopPropagation());
+  $(pop).addEventListener("keydown", e => { if (e.key === "Escape") { closePops(); $(btn).focus(); } });
+}
+document.addEventListener("click", () => closePops());
+$("#more-pop").addEventListener("click", e => { if (e.target.closest("button") && !e.target.closest("#lyr-flag")) closePops(); });
+$("#lib-more-pop").addEventListener("click", e => { if (e.target.closest("button")) closePops(); });
+/* 2.3.7：「調整歌詞」打開才出現歌詞微調列（直播模式一直顯示） */
+S.adjRow = store.get("adjRow", false);
+function syncAdj() {
+  document.body.classList.toggle("adj", S.adjRow);
+  $("#adj-btn").classList.toggle("on", S.adjRow);
+  $("#adj-btn").setAttribute("aria-pressed", String(S.adjRow));
+}
+$("#adj-btn").onclick = () => {
+  S.adjRow = !S.adjRow; store.set("adjRow", S.adjRow);
+  if (!S.adjRow && S.editLyr) { S.editLyr = false; syncLyrButtons(); }
+  syncAdj();
+};
+syncAdj();
+/* 2.3.7：重新處理只留兩種：高品質、合唱歌 */
+function openReprocess(s) {
+  if (!s) return;
+  const group = s.vocal_mode === "all";
+  $("#rp-song").textContent = s.artist ? `${s.title} · ${s.artist}` : s.title;
+  $("#rp-group-t").textContent = group ? "改回一般歌（只用主唱分析）" : "合唱歌";
+  $("#rp-group-d").textContent = group
+    ? "這首目前是合唱歌模式。改回只用主唱分析旋律和歌詞（不用重新分軌，很快）"
+    : "好幾個人輪流唱的歌（例如 S.H.E）：旋律和歌詞改用主唱＋合音一起分析，旋律線不會斷斷續續。不用重新分軌，很快";
+  $('#rp-dlg input[value="max"]').checked = true;
+  $("#rp-dlg").hidden = false;
+  $("#rp-go").onclick = async () => {
+    const v = $('#rp-dlg input[name="rp"]:checked').value;
+    $("#rp-dlg").hidden = true;
+    try {
+      if (v === "max") await reprocessMax(s.id);
+      else { await setVocalMode(s.id, !group); s.vocal_mode = group ? null : "all"; if (S.song && S.song.id === s.id) syncGroupBtn(); }
+      pollJobs();
+    } catch (e) { toast(e.message); }
+  };
+}
+$("#rp-close").onclick = () => ($("#rp-dlg").hidden = true);
+$("#more-reprocess").onclick = () => openReprocess(S.song);
+$("#lyr-rp").onclick = () => openReprocess(S.song);
 $$("[data-live-preset]").forEach(b => (b.onclick = () => $(`[data-preset="${b.dataset.livePreset}"]`).click()));
 /* 音量：只影響歌曲（主唱／合音／伴奏），導引音和麥克風不受影響 */
 S.masterVol = store.get("masterVol", 1);
@@ -606,6 +665,7 @@ async function openSetlist() {
   } catch (e) { toast(e.message); }
 }
 $("#lv-setlist").onclick = openSetlist;
+$("#more-setlist").onclick = openSetlist;
 $("#lib-setlist").onclick = openSetlist;
 $("#sl-session").onchange = e => slLoad(e.target.value).catch(err => toast(err.message));
 $("#sl-mode").onchange = slRender;
@@ -761,6 +821,22 @@ function renderLiveSongs(box, list) {
   box.appendChild(frag);
 }
 
+/* 2.3.7：刪除收進每首歌的「更多…」：3 秒內再選一次才真的刪 */
+const delArmed = {};
+async function delSong(s) {
+  if (!delArmed[s.id]) {
+    delArmed[s.id] = setTimeout(() => delete delArmed[s.id], 3000);
+    toast(`要刪除「${s.title}」嗎？3 秒內再選一次「刪除這首…」就會刪除`, 3000);
+    return;
+  }
+  clearTimeout(delArmed[s.id]); delete delArmed[s.id];
+  try {
+    await api(`/api/songs/${s.id}`, { method: "DELETE" });
+    if (S.song && S.song.id === s.id) { S.song = null; $("#nav-practice").disabled = true; }
+    toast(`已刪除「${s.title}」`, 2500);
+    loadSongs();
+  } catch (e) { toast(e.message); }
+}
 function renderSongs() {
   const box = $("#songs");
   const keepTop = box.scrollTop;
@@ -822,19 +898,15 @@ function renderSongs() {
         ${st.pitch ? "" : `<button data-a="prio" title="把這首排到處理佇列最前面，下一首就處理它">優先處理</button>`}
         <button class="primary" data-a="open" ${st.pitch ? "" : "disabled"}>練唱</button>
         <select class="catsel" data-a="cat" aria-label="分類"></select>
-        <button data-a="rename">編輯資訊</button>
-        <select data-a="redo" aria-label="重新處理">
-          <option value="">重新處理…</option>
-          <option value="prio">優先處理（排到佇列最前面）</option>
-          <option value="separate,pitch,lyrics">全部重做</option>
+        <select data-a="redo" aria-label="更多">
+          <option value="">更多…</option>
+          <option value="edit">編輯歌曲資訊</option>
+          ${st.pitch ? "" : `<option value="prio">優先處理（排到佇列最前面）</option>`}
+          <option value="rp">重新分離（高品質／合唱歌）…</option>
           <option value="lyrics">只重新辨識歌詞</option>
-          <option value="max">用最高品質人聲分離重新辨識（合音多的歌，較慢）</option>
-          ${s.vocal_mode === "all"
-            ? `<option value="solo">改回只用主唱分析旋律與歌詞</option>`
-            : `<option value="group">合唱模式：多人輪流唱的歌（例如 S.H.E），用全部人聲重新分析</option>`}
           <option value="pitch">只重新分析旋律</option>
+          <option value="del">刪除這首…</option>
         </select>
-        <button class="ghost danger" data-a="del">刪除</button>
       </div>
       ${(s.notes || []).map(n => `<div class="note"></div>`).join("")}`;
     $(".t", el).textContent = s.title;
@@ -877,29 +949,20 @@ function renderSongs() {
     if (pr) pr.onclick = () => prioritize(s.id);
     const rp = $('[data-a="repitch"]', el);
     if (rp) rp.onclick = () => repitch(s.id);
-    $('[data-a="rename"]', el).onclick = () => openEdit(s);
     $('[data-a="redo"]', el).onchange = async e => {
       const v = e.target.value; e.target.value = "";
       if (!v) return;
       try {
+        if (v === "edit") return openEdit(s);
+        if (v === "del") return delSong(s, e.target);
         if (v === "prio") return prioritize(s.id);
+        if (v === "rp") return openReprocess(s);
         if (v === "max") await reprocessMax(s.id);
         else if (v === "group" || v === "solo") await setVocalMode(s.id, v === "group");
         else { await api(`/api/songs/${s.id}/process`, { json: { steps: v.split(",") } }); toast("已加入處理佇列"); }
         pollJobs();
       }
       catch (err) { toast(err.message); }
-    };
-    const del = $('[data-a="del"]', el);
-    del.onclick = async () => {
-      if (!del.dataset.armed) {
-        del.dataset.armed = "1"; del.textContent = "確定刪除？";
-        setTimeout(() => { delete del.dataset.armed; del.textContent = "刪除"; }, 3000);
-        return;
-      }
-      await api(`/api/songs/${s.id}`, { method: "DELETE" });
-      if (S.song && S.song.id === s.id) { S.song = null; $("#nav-practice").disabled = true; }
-      loadSongs();
     };
     if (LIB.q && !(LIB.hits ? LIB.hits.has(s.id) : true)) el.classList.add("similar");
     box.appendChild(el);
@@ -1109,6 +1172,7 @@ async function pollJobs() {
     }
     if ((j.kind !== "process" && j.kind !== "storage") || j.status === "done" || j.status === "cancelled") continue;
     if (j.status === "error" && (jobHidden.has(j.id) || (newest[j.song] || 0) > (j.created || 0))) continue;
+    if (j.status === "queued" && !JOBQ.open) continue;   // 2.3.7：排隊的歌平常收起來，按「展開排隊清單」才列出
     const el = document.createElement("div");
     el.className = "job" + (j.status === "error" ? " error" : "");
     el.innerHTML = `<span class="lbl"></span><span class="num">${j.status === "error" ? "" : Math.round(j.progress * 100) + "%"}</span>
@@ -1141,7 +1205,7 @@ async function pollJobs() {
     if (j.error) $(".err", el).textContent = j.error;
     box.appendChild(el);
   }
-  if (st.queued_total > 30) {   // 排隊很多首時只列出前 30 首
+  if (st.queued_total > 30 && JOBQ.open) {   // 排隊很多首時只列出前 30 首
     const more = document.createElement("div");
     more.className = "job hint";
     more.textContent = `……還有 ${st.queued_total - 30} 首排隊中（共 ${st.queued_total} 首）`;
@@ -1227,6 +1291,8 @@ async function togglePauseAll(on) {
 }
 $("#jobs-pause").onclick = () => togglePauseAll(true);
 $("#jobs-resume").onclick = () => togglePauseAll(false);
+var JOBQ = { open: store.get("jobsOpen", false) };
+$("#jobs-toggle").onclick = () => { JOBQ.open = !JOBQ.open; store.set("jobsOpen", JOBQ.open); pollJobs(); };
 function syncPauseBar(st) {
   const paused = !!(st.live && st.live.paused);
   pausedNow = paused;
@@ -1235,6 +1301,10 @@ function syncPauseBar(st) {
   $("#jobs-bar").hidden = paused || !proc.length;
   const run = proc.filter(j => j.status === "running").length;
   $("#jobs-sum").textContent = proc.length ? `處理中 ${run} 首、排隊 ${proc.length - run} 首` : "";
+  const q = proc.length - run;
+  $("#jobs-toggle").hidden = !q;
+  $("#jobs-toggle").textContent = JOBQ.open ? "收起排隊清單 ▴" : `展開排隊清單（${q} 首）▾`;
+  $("#jobs-toggle").setAttribute("aria-expanded", String(JOBQ.open));
 }
 let liveHoldWas = null;
 function syncLiveHold(l) {
@@ -1298,6 +1368,7 @@ function updateClaudeChip(ready, cost) {
   const c = $("#claude-chip");
   c.textContent = !ready ? "Claude：未設定" : cost ? `Claude：本次 ${usd(cost)}` : "Claude：可用（需連網）";
   c.className = "chip" + (ready ? " ok" : "");
+  c.hidden = !ready;   // 2.3.7：沒設定 Claude 就不佔位置（設定 › Claude 可以設定）
 }
 $("#claude-chip").onclick = () => openSettings(true);
 async function renderUsage() {
@@ -1361,7 +1432,7 @@ async function openSong(id) {
   const useDefault = song.key_set_at && !(saved.at > song.key_set_at * 1000);
   S.key = clamp((useDefault ? song.key : saved.key) || 0, -6, 6); S.speed = useDefault ? 1 : saved.speed || 1;
   // 2.3.4：音量不再每首各自記，一律沿用上次調的（開程式時也是上次關閉時的音量）
-  S.t = 0; S.loopA = S.loopB = null; S.live = []; S.take = null; S.takeBuf = null; judgeReset();
+  S.t = 0; S.loopA = S.loopB = null; S.live = []; S.take = null; S.takeBuf = null; judgeReset(); syncLoopBtn();
   keyHintReset();
   computeRange();
   $("#p-title").textContent = song.title + (song.artist ? ` — ${song.artist}` : "");
@@ -1740,9 +1811,22 @@ $("#auto-skip").checked = S.autoSkip;
 $("#auto-skip").onchange = e => { S.autoSkip = e.target.checked; store.set("autoSkip", S.autoSkip); };
 $("#seek").oninput = e => seek(+e.target.value);
 $("#zoom").oninput = e => { S.zoom = +e.target.value; S.dirty = true; };
-$("#set-a").onclick = () => { S.loopA = cur(); if (S.loopB != null && S.loopB <= S.loopA) S.loopB = null; S.dirty = true; };
-$("#set-b").onclick = () => { const t = cur(); if (S.loopA != null && t > S.loopA + 0.5) S.loopB = t; else toast("先在較早的位置按 A"); S.dirty = true; };
-$("#clear-ab").onclick = () => { S.loopA = S.loopB = null; S.dirty = true; };
+/* 2.3.7：A、B、取消循環合成一顆：按一下設 A，再按設 B，第三下取消 */
+function syncLoopBtn() {
+  const b = $("#loop-btn");
+  if (S.loopA == null) { b.textContent = "循環 A–B"; b.classList.remove("on"); }
+  else if (S.loopB == null) { b.textContent = `A ${fmt(S.loopA, 1)} → 按一下設 B`; b.classList.add("on"); }
+  else { b.textContent = `循環 ${fmt(S.loopA, 1)}–${fmt(S.loopB, 1)} ✕`; b.classList.add("on"); }
+}
+$("#loop-btn").onclick = () => {
+  const t = cur();
+  if (S.loopA == null) S.loopA = t;
+  else if (S.loopB == null) {
+    if (t > S.loopA + 0.5) S.loopB = t;
+    else { toast("B 要比 A 晚，往後播一點再按；要重設請再按一次"); S.loopA = null; }
+  } else S.loopA = S.loopB = null;
+  S.dirty = true; syncLoopBtn();
+};
 
 async function changeVariant(key, speed) {
   const wasPlaying = S.playing;
@@ -1771,6 +1855,7 @@ async function changeVariant(key, speed) {
 })();
 $("#speed").onchange = e => changeVariant(S.key, +e.target.value);
 function saveSongPrefs() {
+  if (typeof syncPresetSeg === "function") syncPresetSeg();
   store.set("lastVol", { lead: S.vol.lead, back: S.vol.back, inst: S.vol.inst, guide: S.vol.guide, take: S.vol.take });
   if (S.song) store.set(`song:${S.song.id}`, { key: S.key, speed: S.speed, at: Date.now() });
 }
@@ -1783,6 +1868,7 @@ const PRESETS = {
   solo: { lead: 1, back: 0, inst: 0, guide: 0 },
 };
 function renderFaders() {
+  setTimeout(syncPresetSeg, 0);
   const box = $("#faders"); box.innerHTML = "";
   for (const tr of TRACKS) {
     const row = document.createElement("label");
@@ -1806,6 +1892,15 @@ $$("[data-preset]").forEach(b => (b.onclick = () => {
   syncNormUi();
   renderFaders(); saveSongPrefs();
 }));
+/* 2.3.7：播放列上的聲音模式（原曲／卡拉OK／練唱），目前的音量剛好是哪一種就亮哪一顆 */
+function syncPresetSeg() {
+  const near = (a, b) => Math.abs((a ?? 0) - (b ?? 0)) < 0.02;
+  for (const b of $$("[data-preset-seg]")) {
+    const p = PRESETS[b.dataset.presetSeg];
+    b.classList.toggle("on", ["lead", "back", "inst", "guide"].every(k => near(S.vol[k], p[k])));
+  }
+}
+$$("[data-preset-seg]").forEach(b => (b.onclick = () => { $(`[data-preset="${b.dataset.presetSeg}"]`).click(); syncPresetSeg(); }));
 
 /* ------------------------------------------------------------ 歌詞 */
 /* 歌詞格式：LRC，每句 [分:秒]；逐字時間用 Enhanced LRC 的 <分:秒> 標記（例如 [00:12.00]<00:12.00>是<00:12.40>我） */
@@ -2275,7 +2370,7 @@ function resetLyrNodes() { for (const id of ["#lyr-now", "#lyr-prev", "#lyr-next
 function syncFuriBtn() {
   const ja = !!S.song && jaSong();
   S.furiOn = S.kanaMode !== "off" && ja;
-  $("#lyr-kana").hidden = !ja;
+  $("#kana-row").hidden = !ja;
   $("#lyr-kana").value = S.kanaMode;
   $("#lyr").classList.toggle("furi", S.furiOn);
   $("#lyr").classList.toggle("romaji", S.furiOn && S.kanaMode === "romaji");
@@ -4041,6 +4136,9 @@ async function openSettings(focusUsage) {
   $("#cfg-kara").value = cfg.karaoke_model;
   $("#cfg-kq").value = cfg.karaoke_quality || "auto";
   $("#cfg-vq").value = cfg.vocal_quality || "auto";
+  api("/api/status").then(st => {   // 2.3.7：沒有顯示卡時說明會改用標準模式
+    if (st.modules && !st.modules.cuda) $("#qual-note").textContent = "這台電腦沒有偵測到可用的 NVIDIA 顯示卡，分離會自動改用標準模式（處理時會顯示原因）；裝好顯示卡和驅動後會自動改用高品質。多人輪流唱的歌，在練唱畫面「⋯ › 重新處理這首」選「合唱歌」。";
+  }).catch(() => {});
   $("#cfg-pause-live").checked = cfg.pause_while_streaming !== false;
   $("#cfg-parallel").checked = !!cfg.parallel_separation && st.parallel_ok !== false;
   $("#cfg-parallel").disabled = st.parallel_ok === false;   // 顯示卡記憶體不到 10 GB：不啟用（反而比較慢）

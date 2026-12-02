@@ -275,8 +275,53 @@ def set_window_icon(title: str, tries: int = 40) -> None:
     threading.Thread(target=run, daemon=True, name="window-icon").start()
 
 
+_MUTEX = None
+
+
+def app_title() -> str:
+    version = "1.4.9"
+    try:
+        version = (ROOT / "VERSION").read_text("utf-8").strip() or version
+    except OSError:
+        pass
+    return f"雷虎練唱台 {version}"
+
+
+def already_running() -> bool:
+    """2.3.7：練唱台只開一個。第二次開啟時跳出「雷虎練唱台已經開啟」，把原本的視窗帶到最前面，然後結束。
+    用 Windows 具名互斥鎖判斷（同一份安裝一把鎖），開啟很慢、視窗還沒出現時也擋得住。"""
+    global _MUTEX
+    if sys.platform != "win32":
+        return False
+    try:
+        import ctypes
+        import hashlib
+        from ctypes import wintypes
+        k32, user32 = ctypes.windll.kernel32, ctypes.windll.user32
+        k32.CreateMutexW.restype = wintypes.HANDLE
+        name = "Local\\LeihuTW.LeihuLiantai." + hashlib.md5(os.path.normcase(str(ROOT)).encode("utf-8")).hexdigest()[:12]
+        _MUTEX = k32.CreateMutexW(None, False, name)
+        if k32.GetLastError() != 183:   # ERROR_ALREADY_EXISTS
+            return False
+        user32.FindWindowW.restype = wintypes.HWND
+        hwnd = user32.FindWindowW(None, app_title())
+        msg = "雷虎練唱台已經開啟。" if hwnd else "雷虎練唱台已經開啟，正在啟動中，請稍候視窗出現。"
+        user32.MessageBoxW(None, msg, "雷虎練唱台", 0x40 | 0x40000)   # MB_ICONINFORMATION | MB_TOPMOST
+        hwnd = hwnd or user32.FindWindowW(None, app_title())
+        if hwnd:
+            if user32.IsIconic(hwnd):
+                user32.ShowWindow(hwnd, 9)   # SW_RESTORE
+            user32.SetForegroundWindow(hwnd)
+        return True
+    except Exception:
+        traceback.print_exc()
+        return False
+
+
 def main():
     set_app_id()
+    if already_running():
+        os._exit(0)
     try:
         import webview
     except Exception:
@@ -305,12 +350,7 @@ def main():
             webbrowser.open(base + "/")
             proc.wait()
             return
-        version = "1.4.9"
-        try:
-            version = (ROOT / "VERSION").read_text("utf-8").strip() or version
-        except OSError:
-            pass
-        title = f"雷虎練唱台 {version}"
+        title = app_title()
         set_window_icon(title)
         window = webview.create_window(
             title, base + "/", width=1380, height=920, min_size=(960, 640),
