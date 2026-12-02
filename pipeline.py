@@ -1920,17 +1920,43 @@ def _lead_gap_gain(lead_m: np.ndarray, back_m: np.ndarray, sr: int,
     return g, sec, stats
 
 
-def _split_note(d: Path, stats: dict) -> None:
-    """很多句「主唱比合音小很多」：沒辦法自動整句搬，提醒使用者可以怎麼處理。"""
+def _split_text(weak: int, auto: bool) -> str:
+    if auto:
+        return (f"{SPLIT_NOTE}：有 {weak} 句主唱聲音很小、合音很大（疊錄、對唱或多人合唱的歌常見），"
+                "已自動改用合唱模式（旋律用主唱＋合音一起分析）。如果這首其實是一個人唱，可以用「重新分離… → 改回一般歌」")
+    return (f"{SPLIT_NOTE}：有 {weak} 句主唱聲音很小、合音很大（疊錄、對唱或多人合唱的歌常見）。"
+            "可以試「重新分離… → 高品質分離」；多人輪流唱的歌可以選「合唱歌分離」")
+
+
+def _split_note(d: Path, stats: dict) -> bool:
+    """很多句「主唱比合音小很多」：2.3.7 起直接改用合唱模式（主唱＋合音一起分析旋律），不用使用者自己去按。
+    使用者自己選過一般歌／合唱歌的不動。回傳這次有沒有自動切到合唱模式（有的話要重新分析旋律）。"""
+    switched = False
     with _META_LOCK:
         meta = read_meta(d)
         notes = [x for x in meta.get("notes", []) if SPLIT_NOTE not in x]
         if stats["lines"] >= 6 and stats["weak"] >= max(3, 0.25 * stats["lines"]):
-            notes.append(f"{SPLIT_NOTE}：有 {stats['weak']} 句主唱聲音很小、合音很大（疊錄、對唱或多人合唱的歌常見）。"
-                         "可以試「用最高品質人聲分離重新辨識」；多人輪流唱的歌可以開「合唱模式」")
+            if not meta.get("vocal_mode_user") and meta.get("vocal_mode") != "all":
+                meta["vocal_mode"] = "all"
+                meta["vocal_mode_auto"] = True
+                meta["group_auto_pending"] = True   # 下一次分析旋律時用合唱模式（step_pitch 清掉）
+                switched = True
+            notes.append(_split_text(stats["weak"], bool(meta.get("vocal_mode_auto"))))
         meta["notes"] = notes
         meta["split_suspect"] = stats["weak"]
         write_meta(d, meta)
+    if switched:
+        print(f"[separate] {d.name}：{stats['weak']} 句主唱很小、合音很大，自動改用合唱模式", flush=True)
+    return switched
+
+
+def auto_group_old(d: Path) -> bool:
+    """2.3.7 以前就留下「主唱和合音可能沒分好」提醒的歌：照新規則直接改用合唱模式。回傳有沒有改。"""
+    meta = read_meta(d)
+    weak = int(meta.get("split_suspect") or 0)
+    if not any(SPLIT_NOTE in x for x in meta.get("notes", [])) or weak < 3:
+        return False
+    return _split_note(d, {"lines": max(6, weak), "weak": weak})
 
 
 def fix_lead_gaps(d: Path) -> float:
@@ -2002,7 +2028,7 @@ def lead_fix_job(song_id: str, after=None):
         d = song_dir(song_id)
         report("檢查主唱有沒有被分到合音", 0.05)
         undone = undo_misplaced_lead(d)
-        if fix_lead_gaps(d) > 0 or undone > 0:
+        if fix_lead_gaps(d) > 0 or undone > 0 or read_meta(d).get("group_auto_pending"):
             step_pitch(d, load_config(), report)
             if after:
                 after(song_id)
@@ -2670,6 +2696,8 @@ _PITCH_LOCK = threading.Lock()
 def step_pitch(d: Path, cfg: dict, report) -> None:
     report("分析主唱旋律" if read_meta(d).get("vocal_mode") != "all" else "分析旋律（合唱模式：主唱＋合音）", 0.55)
     y16 = analysis_vocal(d)
+    if read_meta(d).get("group_auto_pending"):
+        update_meta(d, group_auto_pending=None)
     with _PITCH_LOCK:   # 重疊處理時一次只分析一首的旋律（模型共用、也比較省顯示卡記憶體）
         midi = track_pitch(y16, cfg)
     notes = segment_notes(midi)

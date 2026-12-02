@@ -718,7 +718,8 @@ def reprocess(sid):
     steps = [s for s in steps if s in ("import", "separate", "pitch", "lyrics")]
     body = request.get_json(force=True) or {}
     if "vocal_mode" in body:   # 合唱模式：旋律與辨識改用主唱＋合音（多人輪流唱的歌）
-        P.update_meta(P.song_dir(sid), vocal_mode="all" if body["vocal_mode"] == "all" else None)
+        P.update_meta(P.song_dir(sid), vocal_mode="all" if body["vocal_mode"] == "all" else None,
+                      vocal_mode_user=True, vocal_mode_auto=None)   # 使用者自己選的：之後不再自動切換
     if body.get("max_quality"):
         return jsonify(job=queue_max(sid))
     label = ",".join(steps)
@@ -2274,6 +2275,16 @@ def _lead_fix_scan() -> None:
             sl = {i.get("id") for i in _setlist_read()["items"]}
         songs = sorted(P.list_songs(), key=lambda m: (-P.usage_score(m, sl), -(m.get("created") or 0)))
         for s in songs:
+            # 2.3.7：以前只留「可以開合唱模式」提醒的歌，直接改用合唱模式重新分析旋律（背景、直播中暫停）
+            if (s.get("split_suspect") or 0) >= 3 and s.get("vocal_mode") != "all" and not s.get("vocal_mode_user") \
+                    and s.get("steps", {}).get("pitch") and not P.lead_fix_needed(s):
+                while P.live_status()["hold"] or P.STORAGE.get("moving"):
+                    time.sleep(30)
+                if not any(jobs.find("process", s["id"], lb) for lb in ("upgrade", "max", "fine", "all", "youtube", "leadfix", "resume")) \
+                        and P.auto_group_old(P.song_dir(s["id"])):
+                    jobs.submit("process", s["id"], P.process_song(s["id"], ["pitch"]), label="leadfix")
+                    time.sleep(0.5)
+                continue
             if not P.lead_fix_needed(s):
                 continue
             while P.live_status()["hold"] or P.STORAGE.get("moving"):
@@ -2295,8 +2306,10 @@ def _lead_fix_scan() -> None:
                 P.log_error("lead_fix_sweep", e)
                 continue
             if g is None:
-                P._split_note(d, stats)
+                switched = P._split_note(d, stats)
                 P.update_meta(d, lead_fix=P.LEAD_FIX_V, lead_fix_sec=0, lead_fix_lrc=P._lrc_stamp(d))
+                if switched and s.get("steps", {}).get("pitch"):
+                    jobs.submit("process", sid, P.process_song(sid, ["pitch"]), label="leadfix")
             else:
                 print(f"[separate] {s.get('title') or sid}：主唱約 {sec:.0f} 秒被分到合音，排入背景修正", flush=True)
                 jobs.submit("process", sid, P.lead_fix_job(sid, after=prerender_key), label="leadfix")
