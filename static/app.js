@@ -314,6 +314,14 @@ for (const [btn, pop] of POPS) {
 document.addEventListener("click", () => closePops());
 $("#more-pop").addEventListener("click", e => { if (e.target.closest("button") && !e.target.closest("#lyr-flag")) closePops(); });
 $("#lib-more-pop").addEventListener("click", e => { if (e.target.closest("button")) closePops(); });
+/* 2.4.1：全部歌曲下方的說明一次收掉（3 秒內按兩次） */
+let notesArmed = 0;
+$("#notes-clear").onclick = async () => {
+  if (Date.now() - notesArmed > 3000) { notesArmed = Date.now(); toast("要把所有歌曲下方的說明都收掉嗎？3 秒內再按一次「清除所有說明」", 3000); return; }
+  notesArmed = 0;
+  try { const r = await api("/api/notes/dismiss-all", { json: {} }); toast(`已收掉 ${r.removed} 則說明`, 2500); loadSongs(); }
+  catch (e) { toast(e.message); }
+};
 /* 2.3.7：「調整歌詞」打開才出現歌詞微調列（直播模式一直顯示） */
 S.adjRow = store.get("adjRow", false);
 function syncAdj() {
@@ -908,15 +916,25 @@ function renderSongs() {
         </select>
         <button class="ghost danger" data-a="del">刪除</button>
       </div>
-      ${(s.notes || []).map(n => `<div class="note"></div>`).join("")}`;
+      ${(s.notes || []).map(n => `<div class="note"><span></span><button type="button" class="note-x" aria-label="關閉這則說明" title="關閉這則說明">✕</button></div>`).join("")}`;
     $(".t", el).textContent = s.title;
     if (s.yt_title && s.yt_title !== s.title) $(".t", el).title = `YouTube 標題：${s.yt_title}`;
     const sub = $(".sub", el);
     if (s.artist) sub.append(s.artist);
     if (s.key) { const k = document.createElement("span"); k.className = "k"; k.textContent = `KEY ${s.key > 0 ? "+" : ""}${s.key}`; sub.append(k); }
     sub.hidden = !s.artist && !s.key;
-    $$(".note", el).forEach((n, i) => (n.textContent = s.notes[i]
-      .replace(/(歌曲庫)?「(重新處理|更多…) → 只重新辨識歌詞」/g, "練唱畫面歌詞面板的「重新辨識歌詞」")));   // 2.3.7：舊說明裡的選單名稱
+    $$(".note", el).forEach((n, i) => {
+      const text = s.notes[i];
+      $("span", n).textContent = text
+        .replace(/(歌曲庫)?「(重新處理|更多…) → 只重新辨識歌詞」/g, "練唱畫面歌詞面板的「重新辨識歌詞」");   // 2.3.7：舊說明裡的選單名稱
+      n.classList.toggle("info", /^已自動|已自動改用合唱模式/.test(text));   // 只是說明做了什麼，不用紅字
+      $(".note-x", n).onclick = async () => {   // 2.4.1：說明可以按 ✕ 收掉
+        try {
+          await api(`/api/songs/${s.id}/notes/dismiss`, { json: { texts: [text] } });
+          s.notes = s.notes.filter(x => x !== text); n.remove();
+        } catch (e) { toast(e.message); }
+      };
+    });
     if (LIB.q && LIB.snip[s.id]) {   // 搜歌詞：顯示符合的那一句
       const sn = document.createElement("div"); sn.className = "lyr-snip"; sn.textContent = `歌詞：「${LIB.snip[s.id]}」`;
       $(".sub", el).after(sn);

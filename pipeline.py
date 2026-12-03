@@ -4702,6 +4702,29 @@ def guess_language(text: str) -> str:
     return "en" if re.search(r"[A-Za-z]", text) else ""
 
 
+def is_info_note(text: str) -> bool:
+    """只是告訴使用者「已經自動幫你做了什麼」的說明（不是錯誤、也不用使用者處理）。
+    2.4.1：這種說明在打開這首歌練唱後就自動收掉，不會一直掛在歌曲庫。"""
+    return text.startswith("已自動") or text.startswith("已用") or "已自動改用合唱模式" in text
+
+
+def dismiss_notes(d: Path, texts=None, info_only: bool = False) -> int:
+    """把歌曲下方的說明收掉：texts＝指定的幾則；info_only＝只收「已自動…」這類說明；都沒給＝全部。回傳收掉幾則。"""
+    with _META_LOCK:
+        meta = read_meta(d)
+        notes = meta.get("notes", [])
+        if texts is not None:
+            keep = [x for x in notes if x not in set(texts)]
+        elif info_only:
+            keep = [x for x in notes if not is_info_note(x)]
+        else:
+            keep = []
+        if len(keep) != len(notes):
+            meta["notes"] = keep
+            write_meta(d, meta)
+        return len(notes) - len(keep)
+
+
 def _lyrics_note(d: Path, note: str | None) -> None:
     with _META_LOCK:   # 讀出到寫回之間不讓別的執行緒改這首歌的資料
         meta = read_meta(d)

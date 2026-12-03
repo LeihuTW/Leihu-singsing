@@ -19,7 +19,7 @@
   <span class="spacer"></span>
   <button id="live-toggle" class="tab" title="直播時用：只留歌曲清單和大字歌詞，加上播放、KEY、音量和歌詞即時調整">直播模式</button>
   <a id="update-chip" class="chip new" href="https://github.com/LeihuTW/Leihu-singsing/releases/latest" data-ext hidden title="更新會保留歌曲庫、錄音和設定"></a>
-  <button id="claude-chip" class="chip" title="查看 Claude 用量">Claude：未設定</button>
+  <button id="claude-chip" class="chip" title="查看 Claude 用量" hidden>Claude：未設定</button>
   <button id="btn-settings" class="ghost">設定</button>
 </header>
 
@@ -34,6 +34,7 @@
         <div id="lib-more-pop" class="pop menu down" hidden>
           <button id="lib-setlist" type="button" title="這段時間唱過的歌，也能回顧過去的場次、產生 YouTube 章節">直播歌單</button>
           <button id="export-open" type="button">匯出歌單</button>
+          <button id="notes-clear" type="button" title="把所有歌曲下方的說明文字（已自動套用歌詞、分離提醒…）一次收掉">清除所有說明</button>
         </div>
       </span>
     </div>

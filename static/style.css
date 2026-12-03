@@ -127,7 +127,11 @@ main { padding: 20px; max-width: 1280px; margin: 0 auto; }
 .song .m { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; color: var(--muted); font-size: 12px; }
 .song .acts { display: flex; gap: 6px; flex-wrap: wrap; justify-content: flex-end; }
 .song .acts select[data-a="redo"] { flex: 0 0 auto; width: 8.5em; }
-.song .note { grid-column: 1 / -1; font-size: 12px; color: var(--bad); }
+.song .note { grid-column: 1 / -1; font-size: 12px; color: var(--bad); display: flex; align-items: flex-start; gap: 6px; }
+.song .note.info { color: var(--muted); }
+.song .note > span { flex: 1; min-width: 0; }
+.song .note .note-x { flex: none; padding: 0 6px; min-height: 0; height: 20px; line-height: 18px; font-size: 11px; border-color: transparent; background: transparent; color: inherit; opacity: .7; }
+.song .note .note-x:hover { opacity: 1; background: var(--shade); }
 .num { font-family: var(--mono); font-variant-numeric: tabular-nums; }
 .empty { padding: 40px 0; text-align: center; color: var(--muted); }
 
@@ -527,3 +531,5 @@ body:not(.yt-on) .yt-only { display: none !important; }
 
 /* 2.3.7：設定 › 處理品質 */
 .qual-box { display: grid; gap: 4px; padding: 10px 12px; border: 1px solid var(--line); border-radius: 10px; background: var(--shade); }
+
+.chip[hidden] { display: none; }   /* 2.4.1：沒設定 Claude 時真的藏起來 */
