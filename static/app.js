@@ -3717,8 +3717,16 @@ function drawCharLyrics(g, G, t1) {
       const x = G.x(u.t) + (u.c.length === 1 ? fs * 0.5 : 0);
       let y = isNaN(m) ? TOP + fs + 4 : Math.max(TOP + fs + 2, G.y(m) - G.rowH * 0.42 - 4);
       const half = g.measureText(u.c).width / 2 + 1;
-      // 兩個字靠太近會疊在一起：往上錯開，最多疊三層
-      for (let k = 0; k < 3 && placed.some(b => x - half < b.x1 && x + half > b.x0 && Math.abs(b.y - y) < fs * 0.9); k++) y -= fs + 2;
+      // 兩個字靠太近會疊在一起：先往上錯開，上面沒空間（會被頂端的句子列蓋住）就改往音符下方放。
+      // 2.4.2：以前最多往上疊三層，高音的字會被推出畫面而「消失」
+      const hit = yy => placed.some(b => x - half < b.x1 && x + half > b.x0 && Math.abs(b.y - yy) < fs * 0.9);
+      if (hit(y)) {
+        const top = TOP + fs + 2, bot = G.H - 6, step = fs + 2;
+        const tries = [y - step, y - 2 * step, y + step + G.rowH, y + 2 * step + G.rowH, y - 3 * step, y + 3 * step + G.rowH]
+          .filter(v => v >= top && v <= bot);
+        const free = tries.find(v => !hit(v));
+        if (free != null) y = free;
+      }
       placed.push({ x0: x - half, x1: x + half, y });
       const sung = S.charColor && G.t >= u.t;
       g.lineWidth = 3.5; g.strokeStyle = C.panel; g.strokeText(u.c, x, y);
