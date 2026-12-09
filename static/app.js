@@ -892,7 +892,7 @@ function renderSongs() {
       chips.push(`<button class="chip warn chip-btn" data-a="fine" title="這首合音比較多（合音約是主唱的 ${Math.round((s.harmony || 0) * 100)}%），用最精細的方式重新分主唱與合音，旋律會更準（歌詞不變）">建議精細處理</button>`);
     else if (s.fine_done) chips.push(`<span class="chip ok" title="已用最精細的方式分離主唱與合音">精細處理</span>`);
     if (st.pitch && !(s.pitch_algo >= 2)) chips.push(`<button class="chip warn chip-btn" data-a="repitch" title="用 1.4.2 改良的方式重新分析旋律（約 1 分鐘，不影響歌詞與錄音）">更新旋律分析</button>`);
-    if (s.lyrics_unreliable && !["online", "import", "manual", "claude"].includes(s.lyrics_source))
+    if (s.lyrics_unreliable && !["online", "import", "manual", "claude", "aligned"].includes(s.lyrics_source))
       chips.push(`<span class="chip warn" title="自動辨識不夠準確，已先留白">建議找線上歌詞</span>`);
     else chips.push(`<span class="chip ${st.lyrics ? "ok" : ""}">${st.lyrics ? "歌詞" : "無歌詞"}</span>`);
     if (s.lyrics_pending) chips.push(`<span class="chip warn">有線上歌詞可選</span>`);
@@ -2761,21 +2761,46 @@ function stopTap() { S.tap = null; $("#tapbox").hidden = true; }
 $("#tap-hit").onclick = tapHit;
 $("#tap-stop").onclick = stopTap;
 
+/* 2.4.2：對齊歌詞。本機對齊：逐字對到歌聲（免費）；Claude 對齊：Claude 判斷每句對到哪一段，秒數由程式對準歌聲 */
+function afterAlign(lrc, msg) {
+  $("#lrc").value = lrc; setLines(lrc);
+  S.lines.forEach((l, i) => {   // 有逐字時間就用；沒有的句子才依旋律分配
+    if (!l.chars || !l.chars.length || l.chars.every(c => c.t == null)) { l.chars = distributeChars({ ...l, chars: null }, lineLimit(i)); l.autoChars = false; }
+  });
+  setLineEnds(); commitLines(true);
+  $("#align-state").textContent = msg;
+  if (!S.showLyr) { S.showLyr = true; store.set("showLyr", true); syncLyrButtons(); }
+}
+const pct = r => r == null ? "" : `，對到 ${Math.round(r * 100)}% 的字`;
 $("#align").onclick = async () => {
   const text = $("#ref-lyrics").value.trim();
   if (!text) return toast("先貼上正確的歌詞");
-  const st = $("#align-state"); const b = $("#align");
-  b.disabled = true; st.textContent = "Claude 對齊中…";
+  const st = $("#align-state"); const bs = [$("#align"), $("#align-local")];
+  bs.forEach(b => (b.disabled = true)); st.textContent = "Claude 判斷每句的位置中…";
   try {
     const r = await api(`/api/songs/${S.song.id}/claude/align`, { json: { text } });
-    $("#lrc").value = r.lrc; setLines(r.lrc);
-    S.lines.forEach((l, i) => { l.chars = distributeChars({ ...l, chars: null }, lineLimit(i)); l.autoChars = false; });
-    setLineEnds(); commitLines(true);
-    st.textContent = "對齊完成，已儲存。每個字也依旋律放好了，可以按上方「調整」微調";
-    if (!S.showLyr) { S.showLyr = true; store.set("showLyr", true); syncLyrButtons(); }
+    afterAlign(r.lrc, `對齊完成，已儲存${pct(r.ratio)}。可以打開「調整歌詞」微調`);
     $("#align-cost").textContent = usageLine(r.usage); pollJobs();
   } catch (e) { st.textContent = e.message; }
-  finally { b.disabled = false; }
+  finally { bs.forEach(b => (b.disabled = false)); }
+};
+$("#align-local").onclick = async () => {
+  const text = $("#ref-lyrics").value.trim();
+  if (!text) return toast("先貼上正確的歌詞");
+  const st = $("#align-state"); const bs = [$("#align"), $("#align-local")];
+  const sid = S.song.id;
+  bs.forEach(b => (b.disabled = true)); st.textContent = "本機對齊中…";
+  try {
+    const { job } = await api(`/api/songs/${sid}/align/local`, { json: { text } });
+    pollJobs();
+    await waitJob(job, j => (st.textContent = j.step || "本機對齊中…"));
+    if (!S.song || S.song.id !== sid) return;
+    const lyr = await reloadLyrState();
+    const m = await api(`/api/songs/${sid}`);
+    afterAlign(lyr.lrc || $("#lrc").value, `對齊完成，已儲存${pct(m.align_ratio)}。可以打開「調整歌詞」微調`);
+    $("#align-cost").textContent = "";
+  } catch (e) { st.textContent = e.cancelled ? "已取消" : e.message; }
+  finally { bs.forEach(b => (b.disabled = false)); }
 };
 
 /* 匯出歌詞：存到「下載\雷虎練唱台」 */
