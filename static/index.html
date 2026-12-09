@@ -313,7 +313,16 @@
             <button id="from-next" title="把還沒出現的下一句對到播放位置（歌詞慢半拍時用），下一句和後面每一句一起移動">下一句以後對準目前位置</button>
           </div>
         </div>
-        <textarea id="lrc" spellcheck="false" aria-label="歌詞（LRC 格式）"></textarea>
+        <div class="row lrc-tools">
+          <input id="lrc-find" type="search" placeholder="搜尋歌詞（Enter 找下一個）" aria-label="搜尋歌詞">
+          <span id="lrc-find-n" class="hint num"></span>
+          <button id="lrc-find-prev" class="ghost" type="button" aria-label="上一個" title="上一個（Shift+Enter）">▲</button>
+          <button id="lrc-find-next" class="ghost" type="button" aria-label="下一個" title="下一個（Enter）">▼</button>
+          <span class="spacer"></span>
+          <label class="hint" title="打開才會在文字框裡看到每個字的時間標記；平常關著比較好讀，逐字時間一樣會保留"><input id="lrc-raw" type="checkbox"> 顯示逐字時間</label>
+        </div>
+        <textarea id="lrc-view" spellcheck="false" aria-label="歌詞（LRC 格式）"></textarea>
+        <textarea id="lrc" hidden aria-hidden="true"></textarea>
         <div class="row">
           <button id="lrc-save">儲存歌詞</button>
           <button id="tap-start">跟拍打點</button>

@@ -533,3 +533,9 @@ body:not(.yt-on) .yt-only { display: none !important; }
 .qual-box { display: grid; gap: 4px; padding: 10px 12px; border: 1px solid var(--line); border-radius: 10px; background: var(--shade); }
 
 .chip[hidden] { display: none; }   /* 2.4.1：沒設定 Claude 時真的藏起來 */
+
+/* 2.4.2：歌詞文字框上方的搜尋列 */
+.lrc-tools { gap: 6px; }
+.lrc-tools input[type=search] { flex: 0 1 220px; min-width: 120px; }
+.lrc-tools button { padding: 2px 8px; }
+#lrc-view { min-height: 260px; }

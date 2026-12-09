@@ -2090,14 +2090,88 @@ function saveLyricsSoon() {
     catch (e) { toast(e.message); }
   }, 700);
 }
-$("#lrc").oninput = e => setLines(e.target.value);
+/* 2.4.2：歌詞文字框平常不顯示逐字時間標記（<01:23.45>），比較好讀、好找；改字或改句子時間時逐字時間自動保留。
+   真正的歌詞存在隱藏的 #lrc，畫面上編輯的是 #lrc-view */
+const LRC_TAG = /<\d+:\d+(?:\.\d+)?>/g;
+const lrcClean = text => text.split(/\r?\n/).map(r => r.replace(LRC_TAG, "")).join("\n");
+const tagT = (m, s) => +m * 60 + +s;
+function lrcMerge(viewText, oldText) {
+  // 文字框改過以後，把舊的逐字時間接回去：同一句（文字一樣）就沿用，句子時間改了就一起平移；文字改了的句子不保留
+  const pool = [];
+  for (const raw of oldText.split(/\r?\n/)) {
+    const m = raw.match(/^\[(\d+):(\d+(?:\.\d+)?)\](.*)$/);
+    if (m && LRC_TAG.test(m[3])) { LRC_TAG.lastIndex = 0; pool.push({ t: tagT(m[1], m[2]), body: m[3], text: m[3].replace(LRC_TAG, "").trim(), used: false }); }
+    LRC_TAG.lastIndex = 0;
+  }
+  return viewText.split(/\r?\n/).map(raw => {
+    const m = raw.match(/^\[(\d+):(\d+(?:\.\d+)?)\](.*)$/);
+    if (!m || LRC_TAG.test(m[3])) { LRC_TAG.lastIndex = 0; return raw; }
+    const t = tagT(m[1], m[2]), text = m[3].trim();
+    let best = null;
+    for (const p of pool) if (!p.used && p.text === text && (!best || Math.abs(p.t - t) < Math.abs(best.t - t))) best = p;
+    if (!best) return raw;
+    best.used = true;
+    const d = t - best.t;
+    const body = best.body.replace(/<(\d+):(\d+(?:\.\d+)?)>/g, (_, a, b) => `<${lrcTime(tagT(a, b) + d)}>`);
+    return `[${m[1]}:${m[2]}]${body}`;
+  }).join("\n");
+}
+let lrcFromView = false;
+function renderLrcView() {
+  const v = $("#lrc").value;
+  const show = $("#lrc-raw").checked ? v : lrcClean(v);
+  if ($("#lrc-view").value !== show) $("#lrc-view").value = show;
+  findLrc(0, true);
+}
+{
+  const desc = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value");
+  Object.defineProperty($("#lrc"), "value", {
+    get() { return desc.get.call(this); },
+    set(v) { desc.set.call(this, v); if (!lrcFromView) renderLrcView(); },
+  });
+}
+$("#lrc-view").oninput = e => {
+  const v = e.target.value;
+  const lrc = $("#lrc-raw").checked ? v : lrcMerge(v, $("#lrc").value);
+  lrcFromView = true;
+  try { $("#lrc").value = lrc; } finally { lrcFromView = false; }
+  setLines(lrc);
+  findLrc(0, true);
+};
+$("#lrc-raw").checked = store.get("lrcRaw", false);
+$("#lrc-raw").onchange = () => { store.set("lrcRaw", $("#lrc-raw").checked); renderLrcView(); };
+/* 搜尋歌詞：Enter 下一個、Shift+Enter 上一個，找到的地方選起來並捲到看得到的位置 */
+let findAt = -1;
+function findLrc(dir, quiet) {
+  const q = $("#lrc-find").value.trim(), box = $("#lrc-view"), text = box.value;
+  if (!q) { $("#lrc-find-n").textContent = ""; findAt = -1; return; }
+  const hits = [];
+  const low = text.toLowerCase(), ql = q.toLowerCase();
+  for (let i = low.indexOf(ql); i >= 0; i = low.indexOf(ql, i + 1)) hits.push(i);
+  if (!hits.length) { $("#lrc-find-n").textContent = "找不到"; findAt = -1; return; }
+  if (quiet) { $("#lrc-find-n").textContent = `共 ${hits.length} 處`; return; }
+  let k = hits.findIndex(h => h > findAt);
+  if (dir < 0) { k = -1; for (let i = hits.length - 1; i >= 0; i--) if (hits[i] < findAt) { k = i; break; } if (k < 0) k = hits.length - 1; }
+  else if (k < 0) k = 0;
+  findAt = hits[k];
+  $("#lrc-find-n").textContent = `${k + 1} / ${hits.length}`;
+  box.focus(); box.setSelectionRange(findAt, findAt + q.length);
+  const line = text.slice(0, findAt).split("\n").length - 1;
+  const lh = parseFloat(getComputedStyle(box).lineHeight) || 20;
+  box.scrollTop = Math.max(0, line * lh - box.clientHeight / 3);
+  $("#lrc-find").focus();
+}
+$("#lrc-find").addEventListener("keydown", e => { if (e.key === "Enter") { e.preventDefault(); findLrc(e.shiftKey ? -1 : 1); } e.stopPropagation(); });
+$("#lrc-find").addEventListener("input", () => { findAt = -1; findLrc(1); });
+$("#lrc-find-next").onclick = () => findLrc(1);
+$("#lrc-find-prev").onclick = () => findLrc(-1);
 $("#timing-box").addEventListener("toggle", () => { if ($("#timing-box").open) renderTiming(); });
 $("#lrc-save").onclick = async () => {
   try { await api(`/api/songs/${S.song.id}/lyrics`, { method: "PUT", json: { lrc: $("#lrc").value } }); reloadLyrState().catch(() => {}); toast("歌詞已儲存"); }
   catch (e) { toast(e.message); }
 };
 /* 1.4.7：辨識結果和線上歌詞各自保存，可以切換；辨識不可靠時留白並建議找線上歌詞 */
-const SRC_NAMES = { whisper: "自動辨識結果", online: "線上歌詞", import: "匯入的歌詞檔", manual: "手動編輯的歌詞", claude: "Claude 對齊的歌詞" };
+const SRC_NAMES = { whisper: "自動辨識結果", online: "線上歌詞", import: "匯入的歌詞檔", manual: "手動編輯的歌詞", claude: "Claude 對齊的歌詞", aligned: "本機對齊的歌詞" };
 function applyLyrState(lyr) {
   S.lyr = lyr;
   S.lyrLangUser = lyr.song_language || null; S.lyrLang = lyr.song_language || lyr.language || null;
