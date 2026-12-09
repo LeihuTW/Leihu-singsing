@@ -607,14 +607,16 @@ ftCv.addEventListener("pointerdown", e => {
   const h = (FT.hits || []).find(h => x >= h.x0 && x <= h.x1 && y >= h.y0 && y <= h.y1);
   ftCv.setPointerCapture(e.pointerId);
   if (h) { FT.sel = { li: h.li, i: h.i }; FT.drag = { li: h.li, i: h.i, dx: x - h.x0, moved: false }; return; }
-  FT.drag = null; seek(ftGeom().tx(x));
+  FT.drag = null;
+  if (y <= FT_RULER + 30) { FT.drag = { seek: true }; seek(ftGeom().tx(x)); }   // 只有上方的時間／句子列能跳播放位置
 });
 ftCv.addEventListener("pointermove", e => {
   const x = e.offsetX, y = e.offsetY;
-  if (!FT.drag) { ftCv.style.cursor = (FT.hits || []).some(h => x >= h.x0 && x <= h.x1 && y >= h.y0 && y <= h.y1) ? "ew-resize" : ""; return; }
+  if (!FT.drag) { ftCv.style.cursor = (FT.hits || []).some(h => x >= h.x0 && x <= h.x1 && y >= h.y0 && y <= h.y1) ? "ew-resize" : y <= FT_RULER + 30 ? "pointer" : ""; return; }
+  if (FT.drag.seek) { if (!S.playing) seek(ftGeom().tx(x)); return; }
   FT.drag.moved = true; ftMove(FT.drag.li, FT.drag.i, ftGeom().tx(x - FT.drag.dx));
 });
-ftCv.addEventListener("pointerup", () => { const d = FT.drag; FT.drag = null; if (d && d.moved) ftChanged(d.li); });
+ftCv.addEventListener("pointerup", () => { const d = FT.drag; FT.drag = null; if (d && !d.seek && d.moved) ftChanged(d.li); });
 $("#ft-open").onclick = openFineTune;
 $("#ft-done").onclick = closeFineTune;
 $("#ft-prev").onclick = () => ftGo(FT.k - 1);
@@ -4329,13 +4331,15 @@ cv.addEventListener("pointerdown", e => {
     if (hit.kind === "char" && hit.line.autoChars) { hit.line.autoChars = false; }   // 移整句時，自動分配的逐字時間放開後重新依旋律分配
     return;
   }
+  // 逐字調整時，只有點上方的句子列才會跳播放位置，免得拖字時一不小心動到歌曲時間
+  if (S.editLyr && e.offsetY > TOP + 2) { drag = null; return; }
   drag = { kind: "seek" };
   seek(geom().tx(e.offsetX));
 });
 cv.addEventListener("pointermove", e => {
   if (!drag) {
     const h = hitTest(e.offsetX, e.offsetY);
-    cv.style.cursor = h ? (h.kind === "line" ? "grab" : "ew-resize") : "";
+    cv.style.cursor = h ? (h.kind === "line" ? "grab" : "ew-resize") : (S.editLyr && e.offsetY <= TOP + 2 ? "pointer" : "");
     return;
   }
   if (drag.kind === "seek") { if (!S.playing) seek(geom().tx(e.offsetX)); return; }
