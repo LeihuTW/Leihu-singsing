@@ -4991,14 +4991,51 @@ def _onsets(d: Path) -> tuple[np.ndarray, np.ndarray]:
 
 
 def snap_to_voice(t: float, strong: np.ndarray, weak: np.ndarray, lo: float, hi: float) -> float:
-    """把一句的開頭移到附近主唱開口的位置：先找前 0.6～後 0.4 秒內的樂句開頭，沒有再找音符開頭；都沒有就不動。"""
-    for arr, back, fwd in ((strong, 0.6, 0.4), (weak, 0.35, 0.25)):
+    """把一句的開頭移到附近主唱開口的位置：先找前後 0.3 秒內的樂句開頭，沒有再找 0.2 秒內的音符開頭；都沒有就不動。"""
+    for arr, back, fwd in ((strong, 0.3, 0.3), (weak, 0.2, 0.2)):
         if not len(arr):
             continue
         c = arr[(arr >= max(lo, t - back)) & (arr <= min(hi, t + fwd))]
         if len(c):
             return float(c[np.argmin(np.abs(c - t))]) - 0.05
     return t
+
+
+def _global_align(a: list[str], b: list[str]) -> list[tuple[int, int, int]]:
+    """兩串字的全域對齊（Needleman–Wunsch）：相同 +3、不同（當作聽錯的字）-1、跳過 -1。
+    回傳對上的 (a 的位置, b 的位置, 是否完全相同)，照順序。"""
+    n, m = len(a), len(b)
+    M, S, G = 3, -1, -1
+    score = np.zeros((n + 1, m + 1), dtype=np.int32)
+    score[:, 0] = np.arange(n + 1) * G
+    score[0, :] = np.arange(m + 1) * G
+    bv = np.array([ord(c) for c in b], dtype=np.int64)
+    for i in range(1, n + 1):
+        sub = np.where(bv == ord(a[i - 1]), M, S)
+        diag = score[i - 1, :-1] + sub
+        up = score[i - 1, 1:] + G
+        row = np.maximum(diag, up)
+        # 往右（跳過 b 的字）要依序累積：用 cumulative 的技巧算 max(row[j], row[j-1]+G, ...)
+        cur = np.empty(m + 1, dtype=np.int32)
+        cur[0] = score[i, 0]
+        best = cur[0]
+        for j in range(1, m + 1):
+            best = max(row[j - 1], best + G)
+            cur[j] = best
+        score[i] = cur
+    out = []
+    i, j = n, m
+    while i > 0 and j > 0:
+        same = a[i - 1] == b[j - 1]
+        if score[i, j] == score[i - 1, j - 1] + (M if same else S):
+            out.append((i - 1, j - 1, int(same)))
+            i, j = i - 1, j - 1
+        elif score[i, j] == score[i - 1, j] + G:
+            i -= 1
+        else:
+            j -= 1
+    out.reverse()
+    return out
 
 
 def align_lines_to_words(lines: list[str], d: Path, words=None, hints: list | None = None) -> tuple[list[dict], float]:
@@ -5011,6 +5048,8 @@ def align_lines_to_words(lines: list[str], d: Path, words=None, hints: list | No
     for a, b, w in words:
         us = _unit_spans(w) or []
         k = len(us)
+        # 辨識的字開始時間常常把前面的空白也算進去（偏早）：每個字最多佔 0.4 秒，從結束往回算
+        a = max(a, b - 0.4 * max(1, k))
         for i, (_, n) in enumerate(us):
             for ch in n:   # 英文詞也拆成字母比對
                 stream.append(ch)
@@ -5026,16 +5065,22 @@ def align_lines_to_words(lines: list[str], d: Path, words=None, hints: list | No
             owner.append(ui)
     ut = [None] * len(units)
     matched = 0
+    heard_lines = set()
     if stream and cand:
-        m = difflib.SequenceMatcher(None, "".join(cand), "".join(stream), autojunk=False)
-        for blk in m.get_matching_blocks():
-            if blk.size < 2 and len(cand) > 20:
-                continue   # 單獨一個字對到常常是巧合
-            for k in range(blk.size):
-                ui = owner[blk.a + k]
-                if ut[ui] is None:
-                    ut[ui] = stimes[blk.b + k]
-                    matched += 1
+        # 2.4.2：整首從頭到尾一起比對（全域動態規劃），照演唱順序一個字一個字對。
+        # 以前先抓「最長一段相同的字」，副歌重複時常整段對到後面那次（〈半途而廢〉第二句跑到 1:40）。
+        # 同音錯字（辨識成別的字）也算對上，用它的時間；只有完全相同的字算進「對到的比例」。
+        pairs = _global_align(cand, stream)
+        exact = {ci for ci, _, same in pairs if same}
+        heard_lines = {units[owner[ci]][0] for ci in exact}
+        for ci, sj, same in pairs:
+            # 聽錯的字只有夾在對上的字旁邊（前後 2 個字內）才採用時間：大段漏聽的地方硬配對的字時間不可靠
+            if not same and not any(ci + k in exact for k in (-2, -1, 1, 2)):
+                continue
+            ui = owner[ci]
+            if ut[ui] is None:
+                ut[ui] = stimes[sj]
+                matched += same
     ratio = matched / max(1, len(units))
     # 每句對到的比例：太低的句子改用 Claude 的提示（有的話）
     per_line = {}
@@ -5053,6 +5098,12 @@ def align_lines_to_words(lines: list[str], d: Path, words=None, hints: list | No
                 ut[ui] = None
             if idx:
                 ut[idx[0]] = float(h)
+    # 句首的字時間離同一句後面的字太遠（辨識把下一句的第一個字黏在前一句尾巴）：當作沒對到，讓它從後面推回來
+    for li in range(len(lines)):
+        idx = [ui for ui, u in enumerate(units) if u[0] == li and ut[ui] is not None]
+        while len(idx) >= 2 and ut[idx[1]] - ut[idx[0]] > 1.0 + 0.4 * (idx[1] - idx[0] - 1):
+            ut[idx[0]] = None
+            idx.pop(0)
     # 時間要遞增：比前一個已知時間早的當作沒對到
     last = -1.0
     for ui in range(len(units)):
@@ -5091,6 +5142,14 @@ def align_lines_to_words(lines: list[str], d: Path, words=None, hints: list | No
             continue
         t0 = ut[idx[0]]
         nxt_t = ut[idx[-1]] + 0.3
+        if li not in heard_lines and len(strong):
+            # 整句都沒聽到（時間是內插出來的）：改放到附近、還沒被用掉的樂句開頭
+            nxt_line = next((ut[[ui for ui, u in enumerate(units) if u[0] == lj][0]]
+                             for lj in range(li + 1, len(lines)) if lj in heard_lines), t0 + 8)
+            c = strong[(strong > prev_t + 0.8) & (strong < nxt_line - 0.8)]
+            if len(c):
+                t0 = float(c[np.argmin(np.abs(c - t0))])
+                nxt_t = nxt_line
         t = snap_to_voice(t0, strong, weak, prev_t + 0.3, nxt_t)
         t = max(t, prev_t + 0.3, 0.0)
         chars, last_c = [], t
