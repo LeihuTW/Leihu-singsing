@@ -191,6 +191,7 @@
         <label class="hint"><input id="lv-from" type="checkbox" checked> 後面的句子一起移動</label>
         <button id="lyr-drag" title="開著時，練唱中或暫停時都可以直接用滑鼠拖曳上方的句子標記，調整每句開始的時間（不會暫停播放）">拖曳歌詞</button>
         <button id="lyr-edit" title="暫停後拖曳每句、每個字的時間，雙擊字可以修改文字">逐字調整</button>
+        <button id="ft-open" title="開一個專用的大畫面，一次看三句、逐字拖曳調整時間">逐字微調視窗</button>
         <span class="spacer"></span>
         <button id="lv-pop" class="ghost" title="另開視窗逐句調整">逐句調整視窗</button>
         <button id="lv-search" class="ghost" title="歌詞不對、或整份換掉：搜尋線上歌詞（LRCLIB、網易雲、酷狗）">搜尋線上歌詞</button>
@@ -487,6 +488,47 @@
       <button id="ed-save" class="primary">儲存</button>
       <button id="ed-close" class="ghost">取消</button>
     </div>
+  </div>
+</div>
+
+<div id="ft" class="ft" hidden role="dialog" aria-modal="true" aria-labelledby="ft-title">
+  <header class="ft-head">
+    <b id="ft-title">歌詞逐字微調</b>
+    <span id="ft-song" class="hint"></span>
+    <span class="spacer"></span>
+    <button id="ft-prev" type="button" title="上一句（PageUp）">◀ 上一句</button>
+    <span id="ft-pos" class="num"></span>
+    <button id="ft-next" type="button" title="下一句（PageDown）">下一句 ▶</button>
+    <button id="ft-done" type="button" class="primary" title="關閉（Esc）。改過的地方都已經自動儲存">完成</button>
+  </header>
+  <div class="row ft-bar">
+    <button id="ft-play" type="button" class="primary">▶ 播放這三句</button>
+    <button id="ft-loop" type="button" class="on" aria-pressed="true" title="播放到第三句結束時回到第一句開頭">循環</button>
+    <span class="seg" role="group" aria-label="速度">
+      <button type="button" data-ft-speed="0.7">70%</button>
+      <button type="button" data-ft-speed="0.8">80%</button>
+      <button type="button" data-ft-speed="1">100%</button>
+    </span>
+    <span class="spacer"></span>
+    <span class="ft-legend"><i style="background:var(--muted)"></i>上一句 <i style="background:var(--melody)"></i>這一句 <i style="background:var(--accent)"></i>下一句</span>
+    <span class="hint">改了自動儲存</span>
+  </div>
+  <canvas id="ft-cv" class="ft-cv" aria-label="三句歌詞的旋律、歌聲音量與每個字的時間，可以拖曳字調整時間"></canvas>
+  <div class="row ft-sel">
+    <b id="ft-sel-c" class="ft-sel-c"></b>
+    <span class="ft-sel-info"><span id="ft-sel-t" class="num"></span><span id="ft-sel-o" class="hint"></span></span>
+    <button id="ft-minus" type="button" title="提早 0.05 秒（Shift+←）">−0.05</button>
+    <button id="ft-plus" type="button" title="延後 0.05 秒（Shift+→）">＋0.05</button>
+    <button id="ft-now" type="button" class="primary" title="選取的字移到播放位置（5）">對準播放位置（5）</button>
+    <button id="ft-to-prev" type="button" title="這句第一個字改屬於上一句（接在上一句最後）">移到上一句</button>
+    <button id="ft-to-next" type="button" title="這句最後一個字改屬於下一句（成為下一句第一個字）">移到下一句</button>
+    <span class="spacer"></span>
+    <button id="ft-redist" type="button" class="ghost" title="這一句的字照旋律音符重新分配">這句照旋律重新分配</button>
+  </div>
+  <div class="ft-keys hint">
+    <span><b>空白鍵</b> 播放／暫停</span><span><b>← →</b> 選上一個／下一個字</span><span><b>Shift + ← →</b> 微移 0.05 秒</span>
+    <span><b>5</b> 選取的字對準播放位置</span><span><b>2</b> 這句對準</span><span><b>PageUp／PageDown</b> 換句</span>
+    <span><b>拖曳字</b> 調整時間；點空白處跳到那裡</span><span><b>Esc</b> 關閉</span>
   </div>
 </div>
 

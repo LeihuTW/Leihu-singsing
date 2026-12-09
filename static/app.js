@@ -413,6 +413,236 @@ function charAdjust(d) {
   toast(`「${u.c}」→ ${fmt(u.t)}`, 1500);
 }
 $("#lv-char").onclick = () => charAdjust();
+/* ------------------------------------------------------------ 2.4.2 歌詞逐字微調視窗（一次看三句） */
+const FT = { k: 0, sel: null, loop: true, drag: null, raf: 0, env: null, envSpeed: 0, saved: null };
+const ftCv = $("#ft-cv");
+function ftLines() { return [FT.k - 1, FT.k, FT.k + 1].filter(i => i >= 0 && i < S.lines.length); }
+function ftEnsureChars(i) {   // 沒有逐字時間的句子：先照旋律放好（只用來顯示，拖過才算數）
+  const l = S.lines[i];
+  if (!l.chars || !l.chars.length || l.chars.some(u => u.t == null && !isPunct(u.c))) { l.chars = distributeChars({ ...l, chars: null }, lineLimit(i)); l.autoChars = true; }
+}
+function ftRange() {
+  const ks = ftLines(), a = S.lines[ks[0]], z = S.lines[ks[ks.length - 1]];
+  const after = S.lines[ks[ks.length - 1] + 1];
+  const end = after ? Math.min(after.t, (z.end || z.t + 5) + 1.2) : (z.end || z.t + 5) + 1;
+  return [Math.max(0, a.t - 0.8), Math.max(end, a.t + 3)];
+}
+function ftEnv() {   // 主唱的音量包絡（每 0.02 秒），畫「歌聲音量」用
+  const b = S.bufs && S.bufs.lead;
+  if (!b) return null;
+  if (FT.env && FT.envSpeed === S.speed) return FT.env;
+  const d = b.getChannelData(0), hop = Math.round(b.sampleRate * 0.02), n = Math.floor(d.length / hop), env = new Float32Array(n);
+  let mx = 1e-6;
+  for (let i = 0; i < n; i++) { let s2 = 0; for (let j = i * hop; j < (i + 1) * hop; j += 4) s2 += d[j] * d[j]; env[i] = Math.sqrt(s2 / (hop / 4)); mx = Math.max(mx, env[i]); }
+  for (let i = 0; i < n; i++) env[i] /= mx;
+  FT.env = env; FT.envSpeed = S.speed;
+  return env;
+}
+const FT_RULER = 24, FT_LINES = 56;
+function ftGeom() {
+  const W = ftCv.clientWidth, H = ftCv.clientHeight, [t0, t1] = ftRange();
+  const L = 16, R = W - 16, px = (R - L) / (t1 - t0);
+  const chipY = H - 104, waveTop = H - 182, waveBot = H - 120, melTop = FT_LINES + 10, melBot = waveTop - 12;
+  const ks = ftLines();
+  let lo = 127, hi = 0;
+  for (const n of S.notes) if (n.e > t0 && n.s < t1) { lo = Math.min(lo, n.m); hi = Math.max(hi, n.m); }
+  if (lo > hi) { lo = 55; hi = 72; }
+  lo -= 2; hi += 2;
+  return { W, H, t0, t1, L, px, ks, chipY, waveTop, waveBot, melTop, melBot, lo, hi,
+           x: t => L + (t - t0) * px, tx: x => t0 + (x - L) / px,
+           y: m => melTop + (hi - m) / Math.max(1, hi - lo) * (melBot - melTop) };
+}
+function ftRole(i) { return i < FT.k ? "prev" : i > FT.k ? "next" : "cur"; }
+function ftColor(i) { const r = ftRole(i); return r === "prev" ? colors.muted : r === "cur" ? colors.melody : colors.accent; }
+function ftDraw() {
+  if ($("#ft").hidden) return;
+  const dpr = window.devicePixelRatio || 1, W = ftCv.clientWidth, H = ftCv.clientHeight;
+  if (ftCv.width !== Math.round(W * dpr) || ftCv.height !== Math.round(H * dpr)) { ftCv.width = Math.round(W * dpr); ftCv.height = Math.round(H * dpr); }
+  const g = ftCv.getContext("2d"); g.setTransform(dpr, 0, 0, dpr, 0, 0); g.clearRect(0, 0, W, H);
+  const G = ftGeom(), C = colors;
+  g.font = "11px system-ui, sans-serif"; g.textBaseline = "top";
+  for (let t = Math.ceil(G.t0); t <= G.t1; t++) {   // 每秒一條線
+    g.fillStyle = C.line; g.fillRect(G.x(t), 0, 1, H);
+    g.fillStyle = C.muted; g.fillText(fmt(t, 0), G.x(t) + 3, 6);
+  }
+  // 句子開頭標記
+  for (const i of G.ks) {
+    const l = S.lines[i], x = G.x(l.t);
+    g.fillStyle = ftColor(i); g.fillRect(x, FT_RULER, 3, 26);
+    g.font = "13px system-ui, sans-serif"; g.fillText(l.text.slice(0, 40), x + 7, FT_RULER + 6);
+  }
+  // 旋律
+  g.font = "11px system-ui, sans-serif"; g.fillStyle = C.muted; g.fillText("旋律", 8, G.melTop - 4);
+  for (const n of S.notes) {
+    if (n.e < G.t0 || n.s > G.t1) continue;
+    const owner = G.ks.slice().reverse().find(i => S.lines[i].t <= n.s + 0.05);
+    g.fillStyle = owner == null ? C.line : ftColor(owner);
+    g.globalAlpha = 0.85; g.fillRect(G.x(n.s), G.y(n.m + S.key) - 4, Math.max(3, (n.e - n.s) * G.px), 8); g.globalAlpha = 1;
+  }
+  // 歌聲音量
+  g.fillStyle = C.line; g.fillRect(0, G.waveTop - 6, W, 1); g.fillStyle = C.muted; g.fillText("歌聲音量", 8, G.waveTop - 2);
+  const env = ftEnv();
+  if (env) {
+    const mid = (G.waveTop + G.waveBot) / 2 + 6, hh = (G.waveBot - G.waveTop) / 2;
+    g.fillStyle = C.voice || C.muted; g.globalAlpha = 0.55;
+    for (let x = G.L; x < W - 16; x += 3) {
+      const t = G.tx(x), k = Math.floor(t / S.speed / 0.02);
+      const v = env[k] || 0, h = Math.max(1, v * hh);
+      g.fillRect(x, mid - h, 2, h * 2);
+    }
+    g.globalAlpha = 1;
+  }
+  // 字
+  g.fillStyle = C.line; g.fillRect(0, G.chipY - 14, W, 1); g.fillStyle = C.muted; g.fillText("字（拖曳調整時間）", 8, G.chipY - 12);
+  FT.hits = [];
+  g.font = "bold 20px system-ui, sans-serif"; g.textBaseline = "middle"; g.textAlign = "center";
+  const rowEnd = [-1e9, -1e9];   // 字靠太近時改排第二排，不會互相蓋住
+  for (const i of G.ks) {
+    const l = S.lines[i];
+    l.chars.forEach((u, j) => {
+      if (isPunct(u.c) || u.t == null) return;
+      const x = G.x(u.t), w = Math.max(30, g.measureText(u.c).width + 14), sel = FT.sel && FT.sel.li === i && FT.sel.i === j;
+      const row = x >= rowEnd[0] + 2 ? 0 : x >= rowEnd[1] + 2 ? 1 : (rowEnd[0] <= rowEnd[1] ? 0 : 1);
+      rowEnd[row] = x + w;
+      const y = G.chipY + row * 46;
+      g.fillStyle = sel ? C.ink : ftColor(i); g.globalAlpha = l.autoChars && !sel ? 0.55 : 1;
+      g.fillRect(x, y + 2, w, 40); g.globalAlpha = 1;
+      g.fillRect(x, G.chipY - 6, 2, 8 + row * 46);
+      g.fillStyle = sel ? C.panel : (ftRole(i) === "prev" ? C.panel : C.bg); g.fillText(u.c, x + w / 2, y + 22);
+      FT.hits.push({ x0: x, x1: x + w, y0: y, y1: y + 44, li: i, i: j });
+    });
+  }
+  g.textAlign = "left"; g.textBaseline = "alphabetic";
+  // 播放位置
+  const px = G.x(cur());
+  if (px >= 0 && px <= W) { g.fillStyle = C.ink; g.fillRect(px - 1, FT_RULER, 2, H - FT_RULER); }
+  ftSyncSel();
+}
+function ftLoopFrame() { ftDraw(); if (!$("#ft").hidden) FT.raf = requestAnimationFrame(ftLoopFrame); }
+function ftSetLoop() {
+  if (!FT.loop) { S.loopA = S.loopB = null; syncLoopBtn(); return; }
+  const [t0, t1] = ftRange(); S.loopA = t0; S.loopB = t1; syncLoopBtn();
+}
+function ftGo(k) {
+  FT.k = clamp(k, 0, S.lines.length - 1);
+  ftLines().forEach(ftEnsureChars);
+  const l = S.lines[FT.k];
+  FT.sel = l.chars.findIndex(u => !isPunct(u.c)) >= 0 ? { li: FT.k, i: l.chars.findIndex(u => !isPunct(u.c)) } : null;
+  $("#ft-pos").textContent = `第 ${FT.k + 1} / ${S.lines.length} 句`;
+  ftSetLoop();
+  if (!S.playing) seek(ftRange()[0]);
+}
+function openFineTune() {
+  if (!S.song || !S.lines.length) return toast("這首歌還沒有含時間的歌詞");
+  FT.saved = [S.loopA, S.loopB];
+  $("#ft-song").textContent = `${S.song.title}${S.song.artist ? " · " + S.song.artist : ""}`;
+  $("#ft").hidden = false;
+  ftSyncSpeed();
+  ftGo(Math.max(0, lineIndexAt(cur())));
+  cancelAnimationFrame(FT.raf); FT.raf = requestAnimationFrame(ftLoopFrame);
+}
+function closeFineTune() {
+  $("#ft").hidden = true; cancelAnimationFrame(FT.raf);
+  [S.loopA, S.loopB] = FT.saved || [null, null]; syncLoopBtn();
+  S.dirty = true;
+}
+function ftChanged(li) {
+  const l = S.lines[li]; l.autoChars = false;
+  const first = l.chars.find(u => !isPunct(u.c) && u.t != null);
+  if (first) l.t = first.t;
+  setLineEnds(); commitLines(true);
+  FT.k = S.lines.indexOf(S.lines[FT.k]) >= 0 ? FT.k : FT.k;
+}
+function ftFlat() {   // 三句的字照時間順序排成一列（選字、拖曳的上下限用）
+  const out = [];
+  for (const li of ftLines()) S.lines[li].chars.forEach((u, i) => { if (!isPunct(u.c) && u.t != null) out.push({ li, i, u }); });
+  return out;
+}
+function ftMove(li, i, nt) {
+  const flat = ftFlat(), k = flat.findIndex(f => f.li === li && f.i === i);
+  if (k < 0) return;
+  const lo = k > 0 ? flat[k - 1].u.t + 0.03 : (S.lines[ftLines()[0] - 1]?.t ?? -1) + 0.1;
+  const hi = k + 1 < flat.length ? flat[k + 1].u.t - 0.03 : (S.lines[ftLines().slice(-1)[0] + 1]?.t ?? 1e9) - 0.05;
+  flat[k].u.t = Math.round(clamp(nt, Math.max(0, lo), hi) * 100) / 100;
+}
+function ftSyncSel() {
+  const f = FT.sel && S.lines[FT.sel.li] && S.lines[FT.sel.li].chars[FT.sel.i];
+  $("#ft-sel-c").textContent = f ? f.c : "—";
+  $("#ft-sel-t").textContent = f && f.t != null ? fmt(f.t, 2) : "";
+  $("#ft-sel-o").textContent = f ? `屬於：${{ prev: "上一句", cur: "這一句", next: "下一句" }[ftRole(FT.sel.li)]}` : "點一個字來選取";
+  const l = f && S.lines[FT.sel.li], first = l && l.chars.findIndex(u => !isPunct(u.c)), last = l && l.chars.length - 1 - [...l.chars].reverse().findIndex(u => !isPunct(u.c));
+  $("#ft-to-prev").disabled = !f || FT.sel.i !== first || FT.sel.li === 0 || l.chars.filter(u => !isPunct(u.c)).length < 2;
+  $("#ft-to-next").disabled = !f || FT.sel.i !== last || FT.sel.li >= S.lines.length - 1 || l.chars.filter(u => !isPunct(u.c)).length < 2;
+}
+function ftNudge(d) {
+  if (!FT.sel) return;
+  const u = S.lines[FT.sel.li].chars[FT.sel.i];
+  ftMove(FT.sel.li, FT.sel.i, (u.t ?? cur()) + d); ftChanged(FT.sel.li);
+}
+function ftSelStep(dir) {
+  const flat = ftFlat(); if (!flat.length) return;
+  let k = FT.sel ? flat.findIndex(f => f.li === FT.sel.li && f.i === FT.sel.i) : -1;
+  k = clamp(k + dir, 0, flat.length - 1);
+  FT.sel = { li: flat[k].li, i: flat[k].i };
+}
+function ftMoveAcross(dir) {   // 句首的字移到上一句結尾／句尾的字移到下一句開頭
+  if (!FT.sel) return;
+  const li = FT.sel.li, l = S.lines[li], u = l.chars[FT.sel.i], o = S.lines[li + dir];
+  if (!o) return;
+  ftEnsureChars(li + dir);
+  l.chars.splice(FT.sel.i, 1);
+  if (dir < 0) { const lastU = o.chars[o.chars.length - 1]; if (lastU) lastU.sp = false; o.chars.push({ ...u, sp: false }); }
+  else { o.chars.unshift({ ...u, sp: false }); }
+  l.text = unitsText(l.chars); o.text = unitsText(o.chars);
+  l.autoChars = false; o.autoChars = false;
+  const f1 = l.chars.find(x => !isPunct(x.c)); if (f1) l.t = f1.t;
+  const f2 = o.chars.find(x => !isPunct(x.c)); if (f2) o.t = f2.t;
+  FT.sel = { li: li + dir, i: dir < 0 ? o.chars.length - 1 : 0 };
+  setLineEnds(); commitLines(true);
+  toast(`「${u.c}」改屬於${dir < 0 ? "上一句" : "下一句"}`, 1500);
+}
+function ftSyncSpeed() { $$("[data-ft-speed]").forEach(b => b.classList.toggle("on", Math.abs(+b.dataset.ftSpeed - S.speed) < 0.01)); }
+ftCv.addEventListener("pointerdown", e => {
+  const x = e.offsetX, y = e.offsetY;
+  const h = (FT.hits || []).find(h => x >= h.x0 && x <= h.x1 && y >= h.y0 && y <= h.y1);
+  ftCv.setPointerCapture(e.pointerId);
+  if (h) { FT.sel = { li: h.li, i: h.i }; FT.drag = { li: h.li, i: h.i, dx: x - h.x0, moved: false }; return; }
+  FT.drag = null; seek(ftGeom().tx(x));
+});
+ftCv.addEventListener("pointermove", e => {
+  const x = e.offsetX, y = e.offsetY;
+  if (!FT.drag) { ftCv.style.cursor = (FT.hits || []).some(h => x >= h.x0 && x <= h.x1 && y >= h.y0 && y <= h.y1) ? "ew-resize" : ""; return; }
+  FT.drag.moved = true; ftMove(FT.drag.li, FT.drag.i, ftGeom().tx(x - FT.drag.dx));
+});
+ftCv.addEventListener("pointerup", () => { const d = FT.drag; FT.drag = null; if (d && d.moved) ftChanged(d.li); });
+$("#ft-open").onclick = openFineTune;
+$("#ft-done").onclick = closeFineTune;
+$("#ft-prev").onclick = () => ftGo(FT.k - 1);
+$("#ft-next").onclick = () => ftGo(FT.k + 1);
+$("#ft-play").onclick = () => { if (S.playing) pause(); else { if (cur() < ftRange()[0] || cur() > ftRange()[1]) seek(ftRange()[0]); play(); } };
+$("#ft-loop").onclick = () => { FT.loop = !FT.loop; $("#ft-loop").classList.toggle("on", FT.loop); $("#ft-loop").setAttribute("aria-pressed", String(FT.loop)); ftSetLoop(); };
+$$("[data-ft-speed]").forEach(b => (b.onclick = async () => { $("#speed").value = b.dataset.ftSpeed; await changeVariant(S.key, +b.dataset.ftSpeed); ftSyncSpeed(); }));
+$("#ft-minus").onclick = () => ftNudge(-0.05);
+$("#ft-plus").onclick = () => ftNudge(0.05);
+$("#ft-now").onclick = () => { if (FT.sel) { ftMove(FT.sel.li, FT.sel.i, cur() - 0.08 * S.speed); ftChanged(FT.sel.li); } };
+$("#ft-to-prev").onclick = () => ftMoveAcross(-1);
+$("#ft-to-next").onclick = () => ftMoveAcross(1);
+$("#ft-redist").onclick = () => { const l = S.lines[FT.k]; l.chars = distributeChars({ ...l, chars: null }, lineLimit(FT.k)); ftChanged(FT.k); };
+document.addEventListener("keydown", e => {   // 視窗開著時，鍵盤只給這個視窗用
+  if ($("#ft").hidden || /INPUT|TEXTAREA|SELECT/.test(document.activeElement?.tagName || "")) return;
+  const k = e.code;
+  let used = true;
+  if (k === "Escape") closeFineTune();
+  else if (k === "Space") $("#ft-play").click();
+  else if (k === "ArrowLeft" || k === "ArrowRight") { const d = k === "ArrowLeft" ? -1 : 1; if (e.shiftKey) ftNudge(0.05 * d); else ftSelStep(d); }
+  else if (k === "Numpad5" || k === "Digit5") $("#ft-now").click();
+  else if (k === "Numpad2" || k === "Digit2") { liveAdjust("cur", null, true); ftLines().forEach(ftEnsureChars); }
+  else if (k === "PageUp") ftGo(FT.k - 1);
+  else if (k === "PageDown") ftGo(FT.k + 1);
+  else used = false;
+  if (used) { e.preventDefault(); e.stopImmediatePropagation(); }
+}, true);
+
 $("#lv-now").onclick = () => liveAdjust("cur");
 $("#lv-next").onclick = () => liveAdjust("next");
 $("#lv-minus").onclick = () => liveAdjust("cur", -0.1);

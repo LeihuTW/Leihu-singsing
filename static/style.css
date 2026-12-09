@@ -539,3 +539,17 @@ body:not(.yt-on) .yt-only { display: none !important; }
 .lrc-tools input[type=search] { flex: 0 1 220px; min-width: 120px; }
 .lrc-tools button { padding: 2px 8px; }
 #lrc-view { min-height: 260px; }
+
+/* 2.4.2：歌詞逐字微調視窗（一次看三句） */
+.ft { position: fixed; inset: 0; z-index: 60; background: var(--bg); display: flex; flex-direction: column; gap: 10px; padding: 0 0 10px; }
+.ft[hidden] { display: none; }
+.ft-head { display: flex; align-items: center; gap: 12px; padding: 10px 18px; border-bottom: 1px solid var(--line); background: var(--panel); }
+.ft-bar, .ft-sel, .ft-keys { padding: 0 18px; }
+.ft-legend { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; color: var(--muted); }
+.ft-legend i { display: inline-block; width: 10px; height: 10px; border-radius: 3px; margin-left: 8px; }
+.ft-cv { flex: 1; min-height: 280px; margin: 0 18px; border: 1px solid var(--line); border-radius: 12px; background: var(--panel); touch-action: none; width: calc(100% - 36px); }
+.ft-sel { margin: 0 18px; padding: 10px 14px; border: 1px solid var(--line); border-radius: 12px; background: var(--panel); flex-wrap: wrap; }
+.ft-sel-c { font-size: 26px; min-width: 34px; text-align: center; }
+.ft-sel-info { display: grid; min-width: 110px; }
+.ft-keys { display: flex; flex-wrap: wrap; gap: 6px 18px; font-size: 12px; }
+.ft-keys b { color: var(--ink); }
