@@ -258,7 +258,7 @@ textarea { width: 100%; min-height: 160px; resize: vertical; font-family: var(--
 
 /* 歌詞調整 */
 .edit-hint { position: absolute; left: 50px; bottom: 8px; padding: 4px 10px; border-radius: 6px; font-size: 12px;
-  background: var(--panel); border: 1px solid var(--melody); color: var(--ink); pointer-events: none; }
+  background: var(--panel); border: 1px solid var(--melody); color: var(--ink); cursor: pointer; }
 .char-edit { position: absolute; width: 5em; font-family: var(--lyric); font-size: 16px; padding: 2px 4px; z-index: 3; }
 #roll.editing { cursor: ew-resize; }
 .timing { display: grid; gap: 2px; max-height: 320px; overflow: auto; }

@@ -2258,7 +2258,13 @@ function syncLyrButtons() {
   $("#lyr-drag").classList.toggle("on", S.dragLyr);
   $("#lyr-show").classList.toggle("on", S.showLyr);
   $("#lyr-edit").classList.toggle("on", S.editLyr);
-  $("#edit-hint").hidden = !S.editLyr;
+  // 2.4.2：提示只出現幾秒就收起來（點一下也會收），不要一直擋住旋律
+  if (S.editLyr !== window._editHintOn) {   // 剛打開逐字調整時才出現
+    window._editHintOn = S.editLyr;
+    clearTimeout(window._editHintT);
+    $("#edit-hint").hidden = !S.editLyr;
+    if (S.editLyr) window._editHintT = setTimeout(() => ($("#edit-hint").hidden = true), 6000);
+  }
   $("#roll").classList.toggle("editing", S.editLyr);
   S.dirty = true;
 }
@@ -4036,7 +4042,7 @@ cv.addEventListener("pointermove", e => {
   if (drag.kind === "line") {
     dragLineTo(geom().tx(e.offsetX) + drag.grab);   // 用「現在」的卷軸位置換算：播放中卷軸在動也對得準
   } else {
-    const u = l.chars, i = drag.i;
+    const u = l.chars, i = drag.i, idx = S.lines.indexOf(l);   // 2.4.2：少了 idx，拖一句的第一個或最後一個字會出錯而拉不動
     let lo = i > 0 ? u[i - 1].t + 0.03 : (idx > 0 ? S.lines[idx - 1].t + 0.1 : 0);
     let hi = i + 1 < u.length ? u[i + 1].t - 0.03 : (S.lines[idx + 1]?.t ?? 1e9) - 0.03;
     u[i].t = Math.round(clamp(drag.t0 + dt, lo, hi) * 100) / 100;
@@ -4072,6 +4078,7 @@ cv.addEventListener("pointerup", () => {
   }
   S.dirty = true;
 });
+$("#edit-hint").addEventListener("click", () => ($("#edit-hint").hidden = true));
 cv.addEventListener("dblclick", e => {
   const hit = hitTest(e.offsetX, e.offsetY);
   if (!hit || hit.kind !== "char") return;
