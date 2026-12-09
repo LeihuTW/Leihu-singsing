@@ -5066,6 +5066,7 @@ def align_lines_to_words(lines: list[str], d: Path, words=None, hints: list | No
     ut = [None] * len(units)
     matched = 0
     heard_lines = set()
+    line_exact = [False] * len(units)   # 這個字是不是「完全相同」對上的
     if stream and cand:
         # 2.4.2：整首從頭到尾一起比對（全域動態規劃），照演唱順序一個字一個字對。
         # 以前先抓「最長一段相同的字」，副歌重複時常整段對到後面那次（〈半途而廢〉第二句跑到 1:40）。
@@ -5073,6 +5074,8 @@ def align_lines_to_words(lines: list[str], d: Path, words=None, hints: list | No
         pairs = _global_align(cand, stream)
         exact = {ci for ci, _, same in pairs if same}
         heard_lines = {units[owner[ci]][0] for ci in exact}
+        for ci in exact:
+            line_exact[owner[ci]] = True
         for ci, sj, same in pairs:
             # 聽錯的字只有夾在對上的字旁邊（前後 2 個字內）才採用時間：大段漏聽的地方硬配對的字時間不可靠
             if not same and not any(ci + k in exact for k in (-2, -1, 1, 2)):
@@ -5157,6 +5160,9 @@ def align_lines_to_words(lines: list[str], d: Path, words=None, hints: list | No
             ct = t if j == 0 else max(ut[ui], last_c + 0.05)
             chars.append((units[ui][1], round(ct, 2)))
             last_c = ct
+        # 一句裡對上的字不到七成：逐字時間大多是猜的，不寫，讓練唱台照旋律音符分配（長音、疊字比較準）
+        if sum(line_exact[ui] for ui in idx) < 0.7 * len(idx):
+            chars = []
         out.append({"t": round(t, 2), "text": line, "chars": chars})
         prev_t = t
     for i in range(len(out) - 1):   # 一句的字不能跑到下一句開始之後：超過就等比例壓回來
