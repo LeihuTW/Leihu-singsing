@@ -185,6 +185,7 @@
         <b>歌詞調整</b>
         <button id="lv-now" title="播放到這句開口時按：目前這句對到現在的位置（九宮格 2）">這句對準</button>
         <button id="lv-next" title="歌詞慢半拍時用：歌手開口唱、畫面還停在上一句時按，把下一句對到現在的位置（九宮格 3）">下一句對準</button>
+        <button id="lv-char" title="單一個字對準：聽到某個字開口時按，把離現在最近的字移到現在的位置（九宮格 5）。只有用對齊分析出逐字時間的句子才能用">這個字對準</button>
         <button id="lv-minus" title="目前這句提早 0.1 秒">−0.1</button>
         <button id="lv-plus" title="目前這句延後 0.1 秒">＋0.1</button>
         <label class="hint"><input id="lv-from" type="checkbox" checked> 後面的句子一起移動</label>
@@ -645,7 +646,7 @@
     </div>
     <div class="set-pane" data-pane="live" role="tabpanel" aria-label="直播" hidden>
       <div class="field">
-        <label class="row"><input id="cfg-numlyr" type="checkbox"> 九宮格數字鍵對準歌詞：<b>1</b>＝上一句、<b>2</b>＝這一句、<b>3</b>＝下一句，改成從「現在」開始</label>
+        <label class="row"><input id="cfg-numlyr" type="checkbox"> 九宮格數字鍵對準歌詞：<b>1</b>＝上一句、<b>2</b>＝這一句、<b>3</b>＝下一句，改成從「現在」開始；<b>5</b>＝離現在最近的那個字對準（有逐字時間的句子才能用）</label>
         <span class="hint">練唱畫面在最前面時可用（播放中邊聽邊按最方便，暫停時也可以）。每次只移那一句，後面的句子不會跟著平移；只有撞到相鄰的句子時才會把它推開（推開的距離和原本的間隔相同）。練唱台不在最前面時，可以在下方全域快捷鍵設定「上一句對準」「這句對準」「下一句對準」。</span>
       </div>
       <div class="field hk-field">

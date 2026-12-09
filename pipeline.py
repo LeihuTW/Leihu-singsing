@@ -5001,25 +5001,24 @@ def snap_to_voice(t: float, strong: np.ndarray, weak: np.ndarray, lo: float, hi:
     return t
 
 
-def _global_align(a: list[str], b: list[str]) -> list[tuple[int, int, int]]:
+def _global_align(a: list[str], b: list[str], sub_pen=None) -> list[tuple[int, int, int]]:
     """兩串字的全域對齊（Needleman–Wunsch）：相同 +3、不同（當作聽錯的字）-1、跳過 -1。
-    回傳對上的 (a 的位置, b 的位置, 是否完全相同)，照順序。"""
+    sub_pen：每個 a 的字聽錯時另外的扣分（句子第一個字設高一點：打平時寧可跳過，
+    不要把上一句尾巴聽錯的字配給下一句的第一個字）。回傳對上的 (a 的位置, b 的位置, 是否完全相同)，照順序。"""
     n, m = len(a), len(b)
-    M, S, G = 3, -1, -1
-    score = np.zeros((n + 1, m + 1), dtype=np.int32)
+    M, S, G = 3.0, -1.0, -1.0
+    sp = np.zeros(n) if sub_pen is None else np.asarray(sub_pen, dtype=float)
+    score = np.zeros((n + 1, m + 1), dtype=np.float64)
     score[:, 0] = np.arange(n + 1) * G
     score[0, :] = np.arange(m + 1) * G
     bv = np.array([ord(c) for c in b], dtype=np.int64)
     for i in range(1, n + 1):
-        sub = np.where(bv == ord(a[i - 1]), M, S)
-        diag = score[i - 1, :-1] + sub
-        up = score[i - 1, 1:] + G
-        row = np.maximum(diag, up)
-        # 往右（跳過 b 的字）要依序累積：用 cumulative 的技巧算 max(row[j], row[j-1]+G, ...)
-        cur = np.empty(m + 1, dtype=np.int32)
+        sub = np.where(bv == ord(a[i - 1]), M, S - sp[i - 1])
+        row = np.maximum(score[i - 1, :-1] + sub, score[i - 1, 1:] + G)
+        cur = np.empty(m + 1)
         cur[0] = score[i, 0]
         best = cur[0]
-        for j in range(1, m + 1):
+        for j in range(1, m + 1):   # 往右（跳過 b 的字）
             best = max(row[j - 1], best + G)
             cur[j] = best
         score[i] = cur
@@ -5027,10 +5026,10 @@ def _global_align(a: list[str], b: list[str]) -> list[tuple[int, int, int]]:
     i, j = n, m
     while i > 0 and j > 0:
         same = a[i - 1] == b[j - 1]
-        if score[i, j] == score[i - 1, j - 1] + (M if same else S):
+        if abs(score[i, j] - (score[i - 1, j - 1] + (M if same else S - sp[i - 1]))) < 1e-9:
             out.append((i - 1, j - 1, int(same)))
             i, j = i - 1, j - 1
-        elif score[i, j] == score[i - 1, j] + G:
+        elif abs(score[i, j] - (score[i - 1, j] + G)) < 1e-9:
             i -= 1
         else:
             j -= 1
@@ -5071,11 +5070,11 @@ def align_lines_to_words(lines: list[str], d: Path, words=None, hints: list | No
         # 2.4.2：整首從頭到尾一起比對（全域動態規劃），照演唱順序一個字一個字對。
         # 以前先抓「最長一段相同的字」，副歌重複時常整段對到後面那次（〈半途而廢〉第二句跑到 1:40）。
         # 同音錯字（辨識成別的字）也算對上，用它的時間；只有完全相同的字算進「對到的比例」。
-        pairs = _global_align(cand, stream)
+        first = [ci == 0 or units[owner[ci]][0] != units[owner[ci - 1]][0] for ci in range(len(cand))]
+        pairs = _global_align(cand, stream, [0.5 if f else 0.0 for f in first])
         exact = {ci for ci, _, same in pairs if same}
         heard_lines = {units[owner[ci]][0] for ci in exact}
-        for ci in exact:
-            line_exact[owner[ci]] = True
+
         for ci, sj, same in pairs:
             # 聽錯的字只有夾在對上的字旁邊（前後 2 個字內）才採用時間：大段漏聽的地方硬配對的字時間不可靠
             if not same and not any(ci + k in exact for k in (-2, -1, 1, 2)):
@@ -5084,6 +5083,7 @@ def align_lines_to_words(lines: list[str], d: Path, words=None, hints: list | No
             if ut[ui] is None:
                 ut[ui] = stimes[sj]
                 matched += same
+                line_exact[ui] = True   # 對上或旁邊有對上的聽錯字：時間可信（例如「不後悔」聽成「不够坏」）
     ratio = matched / max(1, len(units))
     # 每句對到的比例：太低的句子改用 Claude 的提示（有的話）
     per_line = {}
@@ -5160,7 +5160,7 @@ def align_lines_to_words(lines: list[str], d: Path, words=None, hints: list | No
             ct = t if j == 0 else max(ut[ui], last_c + 0.05)
             chars.append((units[ui][1], round(ct, 2)))
             last_c = ct
-        # 一句裡對上的字不到七成：逐字時間大多是猜的，不寫，讓練唱台照旋律音符分配（長音、疊字比較準）
+        # 一句裡有可信時間的字不到七成：逐字時間大多是猜的，不寫，讓練唱台照旋律音符分配（長音、疊字比較準）
         if sum(line_exact[ui] for ui in idx) < 0.7 * len(idx):
             chars = []
         out.append({"t": round(t, 2), "text": line, "chars": chars})

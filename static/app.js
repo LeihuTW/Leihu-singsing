@@ -376,6 +376,43 @@ function liveAdjust(which, d, alone) {
   if (from) shiftFrom(k, nt);
   else { shiftLine(l, nt); saveLyricsSoon(); toast(`「${l.text.slice(0, 14)}」→ ${fmt(l.t)}`, 1800); }
 }
+/* 2.4.2：單一個字對準目前位置（只有已經用對齊分析出逐字時間的句子才能用）：
+   找出離現在最近的字（這句或下一句），把它移到現在；勾「後面的句子一起移動」時，這句後面的字一起平移 */
+function charAdjust(d) {
+  if (!S.song || !S.lines.length) return toast("這首歌還沒有含時間的歌詞");
+  const t = cur(), from = $("#lv-from").checked;
+  const k0 = Math.max(0, lineIndexAt(t));
+  let best = null;
+  for (const k of [k0, k0 + 1]) {
+    const l = S.lines[k];
+    if (!l || !l.chars || l.autoChars) continue;
+    l.chars.forEach((u, i) => {
+      if (isPunct(u.c) || u.t == null) return;
+      const dist = Math.abs(u.t - t);
+      if (dist <= 2 && (!best || dist < best.dist)) best = { l, k, i, dist };
+    });
+  }
+  if (!best) {
+    const l = S.lines[k0];
+    return toast(l && l.chars && !l.autoChars ? "附近 2 秒內沒有字可以對準" : "這句還沒有逐字時間：先用「本機對齊」或「逐字調整」排好每個字，才能單字對準", 3000);
+  }
+  const { l, k, i } = best, cs = l.chars, u = cs[i];
+  const prevT = i > 0 ? cs[i - 1].t : (S.lines[k - 1] ? S.lines[k - 1].t : -1);
+  const nextLine = S.lines[k + 1] ? S.lines[k + 1].t : Infinity;
+  let nt = d == null ? t - 0.08 * S.speed : u.t + d;
+  nt = Math.max(nt, prevT + 0.05);
+  const delta = nt - u.t;
+  u.t = Math.round(nt * 100) / 100;
+  for (let j = i + 1; j < cs.length; j++) {   // 後面的字：一起平移，或只在被超過時推開
+    if (cs[j].t == null) continue;
+    if (from) cs[j].t += delta;
+    cs[j].t = Math.round(Math.min(Math.max(cs[j].t, cs[j - 1].t + 0.05), nextLine - 0.05) * 100) / 100;
+  }
+  if (i === 0 || u.t < l.t) l.t = u.t;   // 第一個字就是這句的開頭
+  setLineEnds(); commitLines(true);
+  toast(`「${u.c}」→ ${fmt(u.t)}`, 1500);
+}
+$("#lv-char").onclick = () => charAdjust();
 $("#lv-now").onclick = () => liveAdjust("cur");
 $("#lv-next").onclick = () => liveAdjust("next");
 $("#lv-minus").onclick = () => liveAdjust("cur", -0.1);
@@ -2765,7 +2802,7 @@ $("#tap-stop").onclick = stopTap;
 function afterAlign(lrc, msg) {
   $("#lrc").value = lrc; setLines(lrc);
   S.lines.forEach((l, i) => {   // 有逐字時間就用；沒有的句子才依旋律分配
-    if (!l.chars || !l.chars.length || l.chars.every(c => c.t == null)) { l.chars = distributeChars({ ...l, chars: null }, lineLimit(i)); l.autoChars = false; }
+    if (!l.chars || !l.chars.length || l.chars.every(c => c.t == null)) { l.chars = distributeChars({ ...l, chars: null }, lineLimit(i)); l.autoChars = true; }
   });
   setLineEnds(); commitLines(true);
   $("#align-state").textContent = msg;
@@ -4077,6 +4114,9 @@ document.addEventListener("keydown", e => {
   else if (/^Numpad[123]$/.test(e.code) && !e.ctrlKey && !e.altKey && !e.metaKey && S.numLyr) {
     e.preventDefault();
     liveAdjust({ Numpad1: "prev", Numpad2: "cur", Numpad3: "next" }[e.code], null, true);   // 一句一句分別移動
+  }
+  else if (e.code === "Numpad5" && !e.ctrlKey && !e.altKey && !e.metaKey && S.numLyr) {   // 2.4.2：九宮格 5 ＝ 這個字對準
+    e.preventDefault(); charAdjust();
   }
 });
 
