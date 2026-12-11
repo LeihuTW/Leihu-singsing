@@ -5101,12 +5101,19 @@ def align_lines_to_words(lines: list[str], d: Path, words=None, hints: list | No
                 ut[ui] = None
             if idx:
                 ut[idx[0]] = float(h)
-    # 句首的字時間離同一句後面的字太遠（辨識把下一句的第一個字黏在前一句尾巴）：當作沒對到，讓它從後面推回來
+    # 句首的字時間離同一句後面的字太遠（辨識把下一句的第一個字黏在前一句尾巴，
+    # 或前奏裡聽到的「那個」被當成第一句開頭，〈再見王子〉）：當作沒對到，讓它從後面推回來。
+    # 2.4.3：句首連續好幾個字一起跑太前面也算——找句子前半段裡最後一個大空隙，空隙前面的字比後面少就丟掉
     for li in range(len(lines)):
         idx = [ui for ui, u in enumerate(units) if u[0] == li and ut[ui] is not None]
-        while len(idx) >= 2 and ut[idx[1]] - ut[idx[0]] > 1.0 + 0.4 * (idx[1] - idx[0] - 1):
-            ut[idx[0]] = None
-            idx.pop(0)
+        cut = -1
+        for k in range(len(idx) - 1):
+            if k + 1 >= len(idx) - (k + 1):   # 空隙前面的字已經不比後面少：不是句首黏字
+                break
+            if ut[idx[k + 1]] - ut[idx[k]] > 1.0 + 0.4 * (idx[k + 1] - idx[k] - 1):
+                cut = k
+        for k in range(cut + 1):
+            ut[idx[k]] = None
     # 時間要遞增：比前一個已知時間早的當作沒對到
     last = -1.0
     for ui in range(len(units)):
