@@ -2244,7 +2244,8 @@ function distributeChars(line, limit) {
   const idx = units.map((u, i) => (isPunct(u.c) ? -1 : i)).filter(i => i >= 0);
   const U = idx.length;
   if (!U) return units;
-  const notes = S.notes.filter(n => n.e > line.t - 0.15 && n.s < limit);
+  // 只用這句開始之後才開始的音符：前一句拉長的尾音不算（以前會把下一句的字畫到上一句裡）
+  const notes = S.notes.filter(n => n.s > line.t - 0.15 && n.s < limit);
   const N = notes.length;
   const assign = [];
   if (N >= U) {

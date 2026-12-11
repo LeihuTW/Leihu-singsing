@@ -5091,6 +5091,9 @@ def align_lines_to_words(lines: list[str], d: Path, words=None, hints: list | No
         per_line.setdefault(li, [0, 0])
         per_line[li][1] += 1
         per_line[li][0] += ut[ui] is not None
+    if not hints:
+        hints = _online_hints(d, lines, units, ut, per_line)
+    hinted = set()
     if hints:
         for li, h in enumerate(hints):
             ok, tot = per_line.get(li, [0, 0])
@@ -5101,6 +5104,7 @@ def align_lines_to_words(lines: list[str], d: Path, words=None, hints: list | No
                 ut[ui] = None
             if idx:
                 ut[idx[0]] = float(h)
+                hinted.add(li)
     # 句首的字時間離同一句後面的字太遠（辨識把下一句的第一個字黏在前一句尾巴，
     # 或前奏裡聽到的「那個」被當成第一句開頭，〈再見王子〉）：當作沒對到，讓它從後面推回來。
     # 2.4.3：句首連續好幾個字一起跑太前面也算——找句子前半段裡最後一個大空隙，空隙前面的字比後面少就丟掉
@@ -5152,6 +5156,16 @@ def align_lines_to_words(lines: list[str], d: Path, words=None, hints: list | No
             continue
         t0 = ut[idx[0]]
         nxt_t = ut[idx[-1]] + 0.3
+        if li in hinted:
+            # 有提示時間（Claude 或線上歌詞）的句子：直接用，只在附近 0.25 秒內對準開口
+            t = snap_to_voice(t0, strong, weak, max(prev_t + 0.3, t0 - 0.25), min(nxt_t, t0 + 0.25))
+            t = max(t, prev_t + 0.3, 0.0)
+            chars = [(units[ui][1], round(max(ut[ui], t), 2)) for ui in idx]
+            if sum(line_exact[ui] for ui in idx) < 0.7 * len(idx):
+                chars = []
+            out.append({"t": round(t, 2), "text": line, "chars": chars})
+            prev_t = t
+            continue
         if li not in heard_lines and len(strong):
             # 整句都沒聽到（時間是內插出來的）：改放到附近、還沒被用掉的樂句開頭
             nxt_line = next((ut[[ui for ui, u in enumerate(units) if u[0] == lj][0]]
@@ -5180,6 +5194,43 @@ def align_lines_to_words(lines: list[str], d: Path, words=None, hints: list | No
             old = max(0.01, cs[-1][1] - l["t"])
             l["chars"] = [(p, round(l["t"] + (ct - l["t"]) * span / old, 2)) for p, ct in cs]
     return out, ratio
+
+
+def _online_hints(d: Path, lines: list[str], units, ut, per_line) -> list | None:
+    """2.4.3：辨識沒聽清楚的句子（常見是合音很重的副歌，〈再見王子〉的「再見吧我的王子」），
+    改用線上歌詞的時間當提示。先拿聽得清楚的句子比對：線上歌詞跟這首的時間差要穩定（同一個版本）才採用，並扣掉固定的差。"""
+    f = d / "lyrics_online.lrc"
+    if not f.exists():
+        return None
+    try:
+        rows = [l for l in parse_lrc(f.read_text("utf-8")) if l.get("t") is not None]
+    except Exception:
+        return None
+    if not rows:
+        return None
+    import difflib
+    a = [_norm(x) for x in lines]
+    b = [_norm(r["text"]) for r in rows]
+    hints = [None] * len(lines)
+    for op, i1, i2, j1, j2 in difflib.SequenceMatcher(None, a, b, autojunk=False).get_opcodes():
+        if op == "equal":
+            for k in range(i2 - i1):
+                hints[i1 + k] = float(rows[j1 + k]["t"])
+    # 用聽得清楚的句子（七成以上的字有時間）檢查時間差
+    diffs = []
+    for li, h in enumerate(hints):
+        ok, tot = per_line.get(li, [0, 0])
+        if h is None or not tot or ok / tot < 0.7:
+            continue
+        first = next((ut[ui] for ui, u in enumerate(units) if u[0] == li and ut[ui] is not None), None)
+        if first is not None:
+            diffs.append(first - h)
+    if len(diffs) < 4:
+        return None
+    med = float(np.median(diffs))
+    if float(np.median([abs(x - med) for x in diffs])) > 0.4:
+        return None   # 時間差不穩定：可能是不同版本（現場版、剪輯版），不採用
+    return [None if h is None else h + med for h in hints]
 
 
 def lines_to_lrc(out: list[dict]) -> str:
