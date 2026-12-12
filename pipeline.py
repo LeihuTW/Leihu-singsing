@@ -5091,8 +5091,11 @@ def align_lines_to_words(lines: list[str], d: Path, words=None, hints: list | No
         per_line.setdefault(li, [0, 0])
         per_line[li][1] += 1
         per_line[li][0] += ut[ui] is not None
+    online = _online_hints(d, lines, units, ut, per_line)
     if not hints:
-        hints = _online_hints(d, lines, units, ut, per_line)
+        hints = online
+    elif online:   # Claude 沒給時間的句子，用線上歌詞補
+        hints = [h if h is not None else (online[i] if i < len(online) else None) for i, h in enumerate(hints)]
     hinted = set()
     if hints:
         for li, h in enumerate(hints):
@@ -5114,7 +5117,19 @@ def align_lines_to_words(lines: list[str], d: Path, words=None, hints: list | No
         for k in range(len(idx) - 1):
             if k + 1 >= len(idx) - (k + 1):   # 空隙前面的字已經不比後面少：不是句首黏字
                 break
-            if ut[idx[k + 1]] - ut[idx[k]] > 1.0 + 0.4 * (idx[k + 1] - idx[k] - 1):
+            gap = ut[idx[k + 1]] - ut[idx[k]]
+            if gap <= 1.0 + 0.4 * (idx[k + 1] - idx[k] - 1):
+                continue
+            if k == 0:
+                cut = k   # 只有一個字跑掉：照舊直接丟
+                continue
+            # 好幾個字一起：可能只是句中真的停頓（兩句合成一句，〈醉清風〉「月色正朦朧 與清風…」中間停 3.5 秒），
+            # 要空隙大到不像換氣（6 秒以上），或有提示時間說這句其實從空隙後面才開始，才丟
+            h = hints[li] if hints and li < len(hints) else None
+            if h is not None:   # 有這句的參考時間：看句首比較接近空隙前還是空隙後
+                if abs(h - ut[idx[k + 1]]) < abs(h - ut[idx[0]]):
+                    cut = k
+            elif gap > 6.0:
                 cut = k
         for k in range(cut + 1):
             ut[idx[k]] = None
@@ -5208,23 +5223,42 @@ def _online_hints(d: Path, lines: list[str], units, ut, per_line) -> list | None
         return None
     if not rows:
         return None
-    import difflib
-    a = [_norm(x) for x in lines]
-    b = [_norm(r["text"]) for r in rows]
-    hints = [None] * len(lines)
-    for op, i1, i2, j1, j2 in difflib.SequenceMatcher(None, a, b, autojunk=False).get_opcodes():
-        if op == "equal":
-            for k in range(i2 - i1):
-                hints[i1 + k] = float(rows[j1 + k]["t"])
-    # 用聽得清楚的句子（七成以上的字有時間）檢查時間差
-    diffs = []
-    for li, h in enumerate(hints):
+    # 用每句的第一段（空白前）去比：使用者常把線上歌詞的兩句合成一句（〈醉清風〉「月色正朦朧 與清風把酒相送」）
+    a = [_norm(x.strip().split()[0]) if x.strip() else "" for x in lines]
+    b = [_norm(r["text"].strip().split()[0]) if r["text"].strip() else "" for r in rows]
+    # 每句聽得清楚時（七成以上的字有時間）的開頭時間，拿來確認配對
+    heard = {}
+    for li in range(len(lines)):
         ok, tot = per_line.get(li, [0, 0])
-        if h is None or not tot or ok / tot < 0.7:
-            continue
-        first = next((ut[ui] for ui, u in enumerate(units) if u[0] == li and ut[ui] is not None), None)
-        if first is not None:
-            diffs.append(first - h)
+        if tot and ok / tot >= 0.7:
+            first = next((ut[ui] for ui, u in enumerate(units) if u[0] == li and ut[ui] is not None), None)
+            if first is not None:
+                heard[li] = first
+    # 照順序配對（同一句歌詞會重複好幾次，所以不能只看文字）：文字一樣才能配，
+    # 聽得清楚的句子時間也要差不多（3 秒內）才配，而且這種配對分數比較高
+    n, m = len(a), len(b)
+    def sc(i, j):
+        if not a[i] or a[i] != b[j]:
+            return 0
+        if i in heard and abs(heard[i] - float(rows[j]["t"])) < 3:
+            return 2
+        return 1   # 沒聽清楚，或聽到的開頭可能是誤認（〈醉清風〉「還有沒有」前面黏了一個「有」）
+    D = [[0] * (m + 1) for _ in range(n + 1)]
+    for i in range(n - 1, -1, -1):
+        for j in range(m - 1, -1, -1):
+            v = sc(i, j)
+            D[i][j] = max(D[i + 1][j], D[i][j + 1], (D[i + 1][j + 1] + v) if v else 0)
+    hints = [None] * len(lines)
+    i = j = 0
+    while i < n and j < m:
+        v = sc(i, j)
+        if v and D[i][j] == D[i + 1][j + 1] + v:
+            hints[i] = float(rows[j]["t"]); i += 1; j += 1
+        elif D[i][j] == D[i + 1][j]:
+            i += 1
+        else:
+            j += 1
+    diffs = [heard[li] - h for li, h in enumerate(hints) if h is not None and li in heard and abs(heard[li] - h) < 3]
     if len(diffs) < 4:
         return None
     med = float(np.median(diffs))
