@@ -2402,6 +2402,7 @@ def step_separate(d: Path, cfg: dict, report) -> None:
         separate_dsp(d, report)
     for old in [*d.glob("v_*"), *d.glob("v2_*")]:
         shutil.rmtree(old, ignore_errors=True)
+    apply_back_ranges(d)
     acap = is_acapella(d)   # 要讀音訊，先在鎖外面算好
     with _META_LOCK:   # 讀出到寫回之間不讓別的執行緒改這首歌的資料
         meta = read_meta(d)
@@ -2410,6 +2411,39 @@ def step_separate(d: Path, cfg: dict, report) -> None:
         meta["acapella"] = acap
         meta["notes"] = [x for x in meta.get("notes", []) if "分離" not in x] + notes
         write_meta(d, meta)
+
+
+def apply_back_ranges(d: Path) -> bool:
+    """2.4.3：使用者指定「這段整段當合音」（meta["back_ranges"] = [[開始秒, 結束秒], ...]）：
+    主唱軌在這段的聲音全部搬到合音軌。例如〈醉清風〉男聲 RAP：卡拉OK（伴奏＋合音）要聽得到、主唱軌和旋律線不要有。
+    每次重新分離後都會自動再做一次。"""
+    rs = [r for r in (read_meta(d).get("back_ranges") or []) if isinstance(r, (list, tuple)) and len(r) == 2]
+    if not rs:
+        return False
+    lp, bp = stem_path(d, "lead"), stem_path(d, "back")
+    if not lp.exists():
+        return False
+    lead, sr = sf.read(str(lp), always_2d=True)
+    back = sf.read(str(bp), always_2d=True)[0] if bp.exists() else np.zeros_like(lead)
+    n = min(len(lead), len(back))
+    lead, back = lead[:n], back[:n]
+    mask = np.zeros(n)
+    fade = int(0.08 * sr)
+    for a, b in rs:
+        i, j = max(0, int(float(a) * sr)), min(n, int(float(b) * sr))
+        if j <= i:
+            continue
+        m = np.ones(j - i)
+        f = min(fade, (j - i) // 2)
+        if f:
+            m[:f] = np.linspace(0, 1, f)
+            m[-f:] = np.linspace(1, 0, f)
+        mask[i:j] = np.maximum(mask[i:j], m)
+    moved = lead * mask[:, None]
+    save_stem(d, "back", (back + moved).T, sr)
+    save_stem(d, "lead", (lead - moved).T, sr)
+    print(f"[separate] {d.name}：{len(rs)} 段指定為合音，主唱搬到合音軌", flush=True)
+    return True
 
 
 # ---------------------------------------------------------------- 音高

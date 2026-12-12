@@ -1415,6 +1415,24 @@ def claude_align(sid):
     return jsonify(lrc=lrc, usage=usage, ratio=ratio, note=note)
 
 
+@app.post("/api/songs/<sid>/back-ranges")
+def set_back_ranges(sid):
+    """2.4.3：指定哪幾段整段當合音（例如男聲 RAP），馬上套用到目前的分軌並重新分析旋律；之後重新分離也會自動套用。"""
+    d = P.song_dir(sid)
+    rs = (request.get_json(force=True) or {}).get("ranges") or []
+    rs = [[round(float(a), 2), round(float(b), 2)] for a, b in rs if float(b) > float(a)]
+    P.update_meta(d, back_ranges=rs)
+
+    def run(report):
+        report("把指定的段落搬到合音", 0.1)
+        if P.apply_back_ranges(d):
+            for old in [*d.glob("v_*"), *d.glob("v2_*")]:
+                shutil.rmtree(old, ignore_errors=True)   # 移調、變速的舊版本要重做
+            P.step_pitch(d, P.load_config(), report)
+    jid = jobs.submit("process", sid, run, label="pitch")
+    return jsonify(job=jid, ranges=rs)
+
+
 @app.post("/api/songs/<sid>/align/local")
 def local_align(sid):
     """2.4.2：本機對齊（不用 Claude、不花錢）。舊歌第一次要重新聽一次取得逐字時間，所以排進處理佇列。"""
