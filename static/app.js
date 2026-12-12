@@ -2277,6 +2277,13 @@ function distributeChars(line, limit) {
   units.forEach(u => { if (u.t == null) u.t = last; else last = u.t; });
   return units;
 }
+// 2.4.3：照旋律自動放字。句子時間後面 1.5 秒以上都沒有歌聲（手動打的時間太早，〈醉清風〉3:08 那句其實 3:13 才唱），
+// 句子開頭就跟著移到第一個字，不然句子標記和字會離很遠
+function autoChars(l, i) {
+  l.chars = distributeChars({ ...l, chars: null }, lineLimit(i)); l.autoChars = true;
+  const f = l.chars.find(u => !isPunct(u.c) && u.t != null);
+  if (f && f.t - l.t > 1.5) l.t = f.t;
+}
 function fillCharTimes(l) {
   const u = l.chars;
   if (u[0].t == null) u[0].t = l.t;
@@ -2299,10 +2306,14 @@ function setLines(text) {
     for (const n of S.notes) if (n.s >= timed[i].t - 0.1 && n.s < next) end = Math.max(end, n.e);
     timed[i].end = end > timed[i].t + 0.3 ? end : Math.min(next, timed[i].t + 4);
   }
-  for (const l of timed) if (l.chars) fillCharTimes(l);
+  for (const l of timed) if (l.chars) {
+    fillCharTimes(l);
+    const f = l.chars.find(u => !isPunct(u.c) && u.t != null);
+    if (f && f.t - l.t > 1.5) l.t = f.t;   // 句子時間比第一個字早很多：跟著第一個字
+  }
   S.lines = timed;
   // 沒有逐字時間的句子先自動分配（只用於顯示，不寫回歌詞，除非使用者調整或按「自動分配」）
-  S.lines.forEach((l, i) => { if (!l.chars) { l.chars = distributeChars(l, lineLimit(i)); l.autoChars = true; } });
+  S.lines.forEach((l, i) => { if (!l.chars) autoChars(l, i); });
   S.dirty = true;
   renderTiming();
   requestFuri();
@@ -3115,7 +3126,7 @@ $("#tap-stop").onclick = stopTap;
 function afterAlign(lrc, msg) {
   $("#lrc").value = lrc; setLines(lrc);
   S.lines.forEach((l, i) => {   // 有逐字時間就用；沒有的句子才依旋律分配
-    if (!l.chars || !l.chars.length || l.chars.every(c => c.t == null)) { l.chars = distributeChars({ ...l, chars: null }, lineLimit(i)); l.autoChars = true; }
+    if (!l.chars || !l.chars.length || l.chars.every(c => c.t == null)) autoChars(l, i);
   });
   setLineEnds(); commitLines(true);
   $("#align-state").textContent = msg;
