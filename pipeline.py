@@ -289,8 +289,32 @@ def _replace_retry(src: Path, dst: Path) -> None:
             time.sleep(0.05 * (i + 1))
 
 
+def _lyrics_backup(path: Path, text: str) -> None:
+    """2.4.3：歌詞被改寫前先留一份舊的在 lyrics_history/（每 2 分鐘最多一份，保留最近 40 份），
+    不管是誰改的（手動調整、重新處理、對齊），都能找回來。"""
+    try:
+        if not path.exists():
+            return
+        old = path.read_text("utf-8")
+        if not old.strip() or old == text:
+            return
+        h = path.parent / "lyrics_history"
+        h.mkdir(exist_ok=True)
+        prev = sorted(h.glob("lyrics_*.lrc"))
+        now = time.time()
+        if prev and now - prev[-1].stat().st_mtime < 120 and text.strip():
+            return   # 連續調整中：2 分鐘內已經留過一份
+        (h / (time.strftime("lyrics_%Y%m%d_%H%M%S") + f"_{int(now * 1000) % 1000:03d}.lrc")).write_text(old, "utf-8")
+        for f in prev[:-39]:
+            f.unlink(missing_ok=True)
+    except Exception as e:
+        print(f"[lyrics] 備份舊歌詞失敗：{e}", flush=True)
+
+
 def atomic_write_text(path: Path, text: str, encoding: str = "utf-8") -> None:
     """先寫到自己專用的暫存檔，再一次取代正式檔：寫到一半當機或同時寫入，都不會留下壞掉的檔案。"""
+    if path.name == "lyrics.lrc":
+        _lyrics_backup(path, text)
     tmp = path.with_name(f"{path.name}.{uuid.uuid4().hex[:8]}.tmp")
     try:
         tmp.write_text(text, encoding)
@@ -3034,7 +3058,9 @@ def step_lyrics(d: Path, cfg: dict, report) -> None:
     atomic_write_text(d / "lyrics_auto.lrc", lrc)      # 辨識結果一律保留，之後可以叫出來看
     with _META_LOCK:   # 讀出到寫回之間不讓別的執行緒改這首歌的資料
         meta = read_meta(d)
-        keep_user = meta.get("lyrics_source") in ("online", "import", "claude", "aligned") and (d / "lyrics.lrc").exists() \
+        # 2.4.3：除了「辨識結果」以外的歌詞都是使用者的（含自己調整過的 manual）：重新辨識絕不覆蓋
+        # （以前漏了 manual，〈醉清風〉手動調好的歌詞在重新處理時被辨識結果蓋掉）
+        keep_user = meta.get("lyrics_source") not in (None, "whisper") and (d / "lyrics.lrc").exists() \
             and (d / "lyrics.lrc").read_text("utf-8").strip()
         notes = [x for x in meta.get("notes", []) if "歌詞" not in x and "辨識" not in x]
         if lang_note:
