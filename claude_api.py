@@ -108,10 +108,15 @@ def _client():
     return anthropic, anthropic.Anthropic(api_key=key), cfg.get("claude_model") or "claude-sonnet-5-5"
 
 
-def _call(kwargs: dict, purpose: str, song: str, no_think: bool = False):
+def _call(kwargs: dict, purpose: str, song: str, no_think: bool = False, model_override: str | None = None):
     anthropic, client, model = _client()
+    model = model_override or model
     try:
-        if no_think:
+        if kwargs.get("max_tokens", 0) > 20000:
+            # 2.4.3：精準對齊會讓 Claude 想比較久、回覆也長，要用串流（非串流的長回覆 SDK 不允許）
+            with client.messages.stream(model=model, **kwargs) as st:
+                msg = st.get_final_message()
+        elif no_think:
             # 1.6.5：新模型預設會先思考，對齊歌詞這種只要回傳數字的工作，思考會把 token 用光、回覆被截斷。
             # between_tools＝不先思考、直接呼叫工具；舊模型不認得這個設定時（400 錯誤，不計費）改用一般方式。
             try:
@@ -155,17 +160,21 @@ def ask_text(prompt: str, max_tokens: int, purpose: str, song: str = "") -> tupl
     return text, entry
 
 
-def ask_tool(prompt: str, tool: dict, max_tokens: int, purpose: str, song: str = "") -> tuple[dict, dict]:
+def ask_tool(prompt: str, tool: dict, max_tokens: int, purpose: str, song: str = "",
+             think: bool = False, model: str | None = None) -> tuple[dict, dict]:
     """請 Claude 用指定工具回傳結構化資料。
 
     有些模型不支援強制指定工具（tool_choice），所以只提供工具並在提示中要求使用；
     萬一 Claude 改用文字回答，再從文字裡找 JSON。
+    think=True：讓 Claude 先仔細想（精準對齊用，比較貴也比較久）。
     """
+    tail = (f"\n\n想清楚之後，呼叫 {tool['name']} 工具回傳結果。" if think
+            else f"\n\n請直接呼叫 {tool['name']} 工具回傳結果，不要先用文字說明或推理。")
     msg, entry = _call({
         "max_tokens": max_tokens,
         "tools": [tool],
-        "messages": [{"role": "user", "content": prompt + f"\n\n請直接呼叫 {tool['name']} 工具回傳結果，不要先用文字說明或推理。"}],
-    }, purpose, song, no_think=True)
+        "messages": [{"role": "user", "content": prompt + tail}],
+    }, purpose, song, no_think=not think, model_override=model)
     for b in msg.content:
         if getattr(b, "type", "") == "tool_use" and b.name == tool["name"]:
             return dict(b.input), entry

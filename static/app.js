@@ -3126,12 +3126,14 @@ $("#align").onclick = async () => {
   const text = $("#ref-lyrics").value.trim();
   if (!text) return toast("先貼上正確的歌詞");
   const st = $("#align-state"); const bs = [$("#align"), $("#align-local")];
-  bs.forEach(b => (b.disabled = true)); st.textContent = "Claude 判斷每句的位置中…";
+  bs.forEach(b => (b.disabled = true)); st.textContent = "Claude 逐字比對中（會仔細想，約 1～3 分鐘）…";
+  const t0 = Date.now(), tick = setInterval(() => (st.textContent = `Claude 逐字比對中（會仔細想，約 1～3 分鐘）… ${Math.round((Date.now() - t0) / 1000)} 秒`), 1000);
   try {
     const r = await api(`/api/songs/${S.song.id}/claude/align`, { json: { text } });
-    afterAlign(r.lrc, `對齊完成，已儲存${pct(r.ratio)}。可以打開「調整歌詞」微調`);
+    clearInterval(tick);
+    afterAlign(r.lrc, `對齊完成，已儲存${pct(r.ratio)}。${r.note ? r.note + " " : ""}可以打開「調整歌詞」微調`);
     $("#align-cost").textContent = usageLine(r.usage); pollJobs();
-  } catch (e) { st.textContent = e.message; }
+  } catch (e) { clearInterval(tick); st.textContent = e.message; }
   finally { bs.forEach(b => (b.disabled = false)); }
 };
 $("#align-local").onclick = async () => {
