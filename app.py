@@ -1405,14 +1405,50 @@ def claude_align(sid):
     out, ratio = P.align_lines_to_words(ref_lines, d, words=words, hints=hints, anchors=anchors)
     if not out:
         raise P.UserError("對齊失敗：辨識結果裡找不到可以對齊的字")
+    # 2.5.0：Claude 判斷哪些句子這版有唱，實際時間用強制對齊（最準）；沒唱的句子沿用上面推算的時間
+    method = "claude"
+    try:
+        mout, check = P.mms_align_lines(d, ref_lines, skip=[i - 1 for i in unsung])
+        for i in range(len(out)):
+            if (i + 1) not in unsung:
+                out[i] = mout[i]
+        P.save_check(d, check, ref_lines)
+        method = "claude+mms"
+    except P.UserError:
+        pass
+    except Exception as e:
+        P.log_error("mms align (claude)", e)
     lrc = P.lines_to_lrc(out)
     P.atomic_write_text(d / "lyrics.lrc", lrc)
     steps = dict(P.read_meta(d).get("steps") or {}, lyrics=True)
-    P.update_meta(d, steps=steps, lyrics_source="claude", align_ratio=round(ratio, 2))   # Claude 回應要等一陣子，不能整段鎖住
+    P.update_meta(d, steps=steps, lyrics_source="claude", align_ratio=round(ratio, 2), align_method=method)   # Claude 回應要等一陣子，不能整段鎖住
     note = (data.get("notes") or "").strip()
     if unsung:
         note = (f"第 {'、'.join(map(str, unsung))} 句這個版本好像沒有唱，可以考慮刪掉。" + (" " + note if note else "")).strip()
     return jsonify(lrc=lrc, usage=usage, ratio=ratio, note=note)
+
+
+@app.get("/api/songs/<sid>/align/check")
+def align_check(sid):
+    """2.5.0：強制對齊後沒把握的句子（逐字微調視窗標出來）。"""
+    f = P.song_dir(sid) / P.CHECK_FILE
+    try:
+        return jsonify(json.loads(f.read_text("utf-8")) if f.exists() else {"lines": [], "texts": []})
+    except Exception:
+        return jsonify({"lines": [], "texts": []})
+
+
+@app.post("/api/songs/<sid>/align/check/resolve")
+def align_check_resolve(sid):
+    """這句已經看過、調整過：從需檢查清單拿掉。"""
+    f = P.song_dir(sid) / P.CHECK_FILE
+    text = (request.get_json(force=True) or {}).get("text", "")
+    if f.exists():
+        data = json.loads(f.read_text("utf-8"))
+        texts = data.get("texts") or []
+        data["lines"] = [c for c in data.get("lines", []) if not (c["line"] < len(texts) and texts[c["line"]] == text)]
+        P.atomic_write_text(f, json.dumps(data, ensure_ascii=False))
+    return jsonify(ok=True)
 
 
 @app.post("/api/songs/<sid>/back-ranges")

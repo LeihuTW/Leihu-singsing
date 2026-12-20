@@ -368,8 +368,8 @@
           <div class="detail" style="margin-top:8px">
             <textarea id="ref-lyrics" placeholder="每行一句，照演唱順序貼上" style="min-height:120px"></textarea>
             <div class="row">
-              <button id="align-local" class="primary" title="在這台電腦上把每個字對到歌聲上，連逐字時間都有，不花 API 費用。舊歌第一次要重新聽一次（約 1 分鐘）">本機對齊（免費）</button>
-              <button id="align" title="最精準：Claude 逐字比對歌詞和歌聲（同音錯字、合音聽不清楚、這版沒唱的句子都會判斷），秒數由程式對準歌聲。需連網，一首約 1～3 分鐘、台幣十元上下的 API 費用">用 Claude 對齊</button>
+              <button id="align-local" class="primary" title="建議先用這個：強制對齊直接找出每個字的發音在歌聲的哪裡，一首約 10～30 秒，不花 API 費用。第一次會下載對齊模型（約 1.2 GB）">本機對齊（免費）</button>
+              <button id="align" title="歌詞和這個版本不完全一樣時用：Claude 判斷哪些句子這版沒唱，其他句子用強制對齊找出每個字的時間。需連網，一首約 1～3 分鐘、台幣十元上下的 API 費用">用 Claude 對齊</button>
               <span id="align-state" class="hint"></span></div>
             <span id="align-cost" class="hint"></span>
           </div>
@@ -499,6 +499,7 @@
     <button id="ft-prev" type="button" title="上一句（PageUp）">◀ 上一句</button>
     <span id="ft-pos" class="num"></span>
     <button id="ft-next" type="button" title="下一句（PageDown）">下一句 ▶</button>
+    <button id="ft-check" type="button" hidden title="跳到下一句自動對齊沒把握的句子（N）">下一句需檢查（N）<span id="ft-check-n" class="num"></span></button>
     <button id="ft-done" type="button" class="primary" title="關閉（Esc）。改過的地方都已經自動儲存">完成</button>
   </header>
   <div class="row ft-bar">
@@ -516,7 +517,7 @@
   <canvas id="ft-cv" class="ft-cv" aria-label="三句歌詞的旋律、歌聲音量與每個字的時間，可以拖曳字調整時間"></canvas>
   <div class="row ft-sel">
     <b id="ft-sel-c" class="ft-sel-c"></b>
-    <span class="ft-sel-info"><span id="ft-sel-t" class="num"></span><span id="ft-sel-o" class="hint"></span></span>
+    <span class="ft-sel-info"><span id="ft-sel-t" class="num"></span><span id="ft-sel-o" class="hint"></span><span id="ft-sel-why" class="ft-why"></span></span>
     <button id="ft-minus" type="button" title="提早 0.05 秒（Shift+←）">−0.05</button>
     <button id="ft-plus" type="button" title="延後 0.05 秒（Shift+→）">＋0.05</button>
     <button id="ft-now" type="button" class="primary" title="選取的字移到播放位置（5）">對準播放位置（5）</button>

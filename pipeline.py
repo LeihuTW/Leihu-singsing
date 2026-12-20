@@ -5404,11 +5404,79 @@ def ensure_words(d: Path, cfg: dict, report) -> None:
     save_words(d, [SimpleNamespace(**w) for w in r["words"]])
 
 
+CHECK_FILE = "lyrics_check.json"   # 強制對齊後「需檢查」的句子（逐字微調視窗用）
+
+
+def mms_align_lines(d: Path, lines: list[str], skip=(), report=None) -> tuple[list[dict], list[dict]]:
+    """2.5.0 強制對齊（MMS）：歌詞已知，直接找每個字的發音落在哪裡，不先聽寫。
+    回傳 (每句 {t, text, chars}, 需檢查的句子 [{line, reasons, low:[字的位置]}])。
+    skip 的句子（這版沒唱）和對不到字的句子：時間照前後句推算、沒有逐字時間。"""
+    import gpu_worker as G
+    import mms_align as M
+    if not M.can_align(lines):
+        raise UserError("日文歌詞先用舊的對齊方式")
+    meta = read_meta(d)
+    cpu = bool(live_status()["hold"])   # 直播中不搶顯示卡
+    units = G.call("mms", str(d), list(lines), list(skip), meta.get("back_ranges") or None, cpu,
+                   progress=report, cpu=cpu)
+    by = {}
+    for u in units:
+        by.setdefault(u["line"], []).append(u)
+    out, check = [], []
+    for li, line in enumerate(lines):
+        us = by.get(li) or []
+        if us:
+            out.append({"t": round(us[0]["start"], 2), "text": line,
+                        "chars": [(u["pos"], round(u["start"], 2)) for u in us]})
+            low = [u for u in us if u.get("conf", 1) < M.LOW]
+            if low:
+                rs = sorted({r for u in low for r in u.get("reasons") or []})
+                check.append({"line": li, "reasons": rs, "low": [u["pos"] for u in low]})
+        else:
+            out.append({"t": None, "text": line, "chars": []})
+    # 沒有時間的句子：放在前後句之間
+    known = [i for i, o in enumerate(out) if o["t"] is not None]
+    if not known:
+        raise UserError("對不到任何字：主唱人聲可能是空的")
+    for i, o in enumerate(out):
+        if o["t"] is not None:
+            continue
+        p = max((k for k in known if k < i), default=None)
+        n = min((k for k in known if k > i), default=None)
+        if p is None:
+            o["t"] = max(0.0, out[n]["t"] - 3.0 * (n - i))
+        elif n is None:
+            o["t"] = out[p]["t"] + 3.0 * (i - p)
+        else:
+            o["t"] = round(out[p]["t"] + (out[n]["t"] - out[p]["t"]) * (i - p) / (n - p), 2)
+    return out, check
+
+
+def save_check(d: Path, check: list[dict], lines: list[str]) -> None:
+    atomic_write_text(d / CHECK_FILE, json.dumps({"lines": check, "texts": lines}, ensure_ascii=False))
+
+
 def local_align_job(song_id: str, lines: list[str]):
-    """本機對齊（不用 Claude、不花錢）：逐字對到歌聲的時間，每句開頭對準主唱開口，連逐字時間一起寫進歌詞。"""
+    """本機對齊（不用 Claude、不花錢）。2.5.0：先用強制對齊（MMS，最準）；不能用時（日文、模型下載失敗）改用舊方法：
+    語音辨識的逐字時間比對，每句開頭對準主唱開口。"""
     def run(report):
         d = song_dir(song_id)
         cfg = load_config()
+        try:
+            report("逐字強制對齊", 0.03)
+            out, check = mms_align_lines(d, lines, report=report)
+            atomic_write_text(d / "lyrics.lrc", lines_to_lrc(out))
+            save_check(d, check, lines)
+            steps = dict(read_meta(d).get("steps") or {}, lyrics=True)
+            update_meta(d, steps=steps, lyrics_source="aligned", align_method="mms", align_check=len(check))
+            print(f"[lyrics] {d.name}：強制對齊完成，{len(check)} 句需檢查", flush=True)
+            report("對齊完成" + (f"（{len(check)} 句建議檢查）" if check else ""), 1.0)
+            return
+        except UserError as e:
+            print(f"[lyrics] {d.name}：強制對齊不能用（{e}），改用舊方法", flush=True)
+        except Exception as e:
+            log_error("mms align", e)
+            print(f"[lyrics] {d.name}：強制對齊失敗（{type(e).__name__}: {e}），改用舊方法", flush=True)
         report("取得每個字的時間（舊歌要重新聽一次，約 1 分鐘）", 0.05)
         ensure_words(d, cfg, report)
         report("逐字對齊歌詞", 0.95)
@@ -5416,8 +5484,9 @@ def local_align_job(song_id: str, lines: list[str]):
         if not out:
             raise UserError("辨識結果裡找不到可以對齊的字，請改用「依歌聲自動校正」或手動對準")
         atomic_write_text(d / "lyrics.lrc", lines_to_lrc(out))
+        (d / CHECK_FILE).unlink(missing_ok=True)
         steps = dict(read_meta(d).get("steps") or {}, lyrics=True)
-        update_meta(d, steps=steps, lyrics_source="aligned", align_ratio=round(ratio, 2))
+        update_meta(d, steps=steps, lyrics_source="aligned", align_ratio=round(ratio, 2), align_method="words")
         print(f"[lyrics] {d.name}：本機逐字對齊完成，對到 {ratio:.0%} 的字", flush=True)
         report(f"對齊完成（對到 {ratio:.0%} 的字）", 1.0)
     return run

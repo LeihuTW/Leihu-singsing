@@ -553,3 +553,6 @@ body:not(.yt-on) .yt-only { display: none !important; }
 .ft-sel-info { display: grid; min-width: 110px; }
 .ft-keys { display: flex; flex-wrap: wrap; gap: 6px 18px; font-size: 12px; }
 .ft-keys b { color: var(--ink); }
+
+.ft-why { color: var(--warn, #e0a040); margin-left: 8px; font-size: 12px; }
+#ft-check[hidden] { display: none; }

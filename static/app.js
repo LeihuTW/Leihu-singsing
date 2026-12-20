@@ -494,7 +494,7 @@ function ftDraw() {
   }
   // 字
   g.fillStyle = C.line; g.fillRect(0, G.chipY - 14, W, 1); g.fillStyle = C.muted; g.fillText("字（拖曳調整時間）", 8, G.chipY - 12);
-  FT.hits = [];
+  FT.hits = []; FT.posCache = new Map(G.ks.map(i => [S.lines[i], ftCharPos(S.lines[i])]));
   g.font = "bold 20px system-ui, sans-serif"; g.textBaseline = "middle"; g.textAlign = "center";
   const rowEnd = [-1e9, -1e9];   // 字靠太近時改排第二排，不會互相蓋住
   for (const i of G.ks) {
@@ -508,6 +508,8 @@ function ftDraw() {
       g.fillStyle = sel ? C.ink : ftColor(i); g.globalAlpha = l.autoChars && !sel ? 0.55 : 1;
       g.fillRect(x, y + 2, w, 40); g.globalAlpha = 1;
       g.fillRect(x, G.chipY - 6, 2, 8 + row * 46);
+      const fl = FT.flags && FT.flags.get(l);
+      if (fl && fl.low && fl.low.includes((FT.posCache.get(l) || [])[j])) { g.fillStyle = "#e05050"; g.fillRect(x, y + 43, w, 3); }
       g.fillStyle = sel ? C.panel : (ftRole(i) === "prev" ? C.panel : C.bg); g.fillText(u.c, x + w / 2, y + 22);
       FT.hits.push({ x0: x, x1: x + w, y0: y, y1: y + 44, li: i, i: j });
     });
@@ -532,8 +534,44 @@ function ftGo(k) {
   ftSetLoop();
   if (!S.playing) seek(ftRange()[0]);
 }
+// 2.5.0：強制對齊沒把握的句子（lyrics_check.json）。用句子文字對回目前的歌詞，改過字的句子就不再標
+async function ftLoadCheck() {
+  FT.flags = new Map();
+  try {
+    const r = await api(`/api/songs/${S.song.id}/align/check`);
+    for (const c of r.lines || []) {
+      const text = (r.texts || [])[c.line];
+      let best = -1;
+      S.lines.forEach((l, i) => { if (l.text === text && (best < 0 || Math.abs(i - c.line) < Math.abs(best - c.line))) best = i; });
+      if (best >= 0) FT.flags.set(S.lines[best], c);
+    }
+  } catch (e) { /* 沒有就算了 */ }
+  ftSyncCheck();
+}
+function ftSyncCheck() {
+  const n = FT.flags ? FT.flags.size : 0;
+  $("#ft-check").hidden = !n; $("#ft-check-n").textContent = n ? `（剩 ${n} 句）` : "";
+}
+function ftNextCheck() {
+  if (!FT.flags || !FT.flags.size) return toast("沒有需要檢查的句子了", 1500);
+  const idx = [...FT.flags.keys()].map(l => S.lines.indexOf(l)).filter(i => i >= 0).sort((a, b) => a - b);
+  const nx = idx.find(i => i > FT.k) ?? idx[0];
+  ftGo(nx);
+  if (!S.playing) { seek(ftRange()[0]); play(); }
+}
+function ftResolve(l) {   // 這句調整過：不再標需檢查
+  if (!FT.flags || !FT.flags.has(l)) return;
+  FT.flags.delete(l); ftSyncCheck();
+  api(`/api/songs/${S.song.id}/align/check/resolve`, { json: { text: l.text } }).catch(() => {});
+}
+function ftCharPos(l) {   // 每個字在句子文字裡的位置（對應需檢查清單裡沒把握的字）
+  const out = []; let cur = 0;
+  for (const u of l.chars) { const p = l.text.indexOf(u.c, cur); out.push(p); if (p >= 0) cur = p + u.c.length; }
+  return out;
+}
 function openFineTune() {
   if (!S.song || !S.lines.length) return toast("這首歌還沒有含時間的歌詞");
+  ftLoadCheck();
   FT.saved = [S.loopA, S.loopB];
   $("#ft-song").textContent = `${S.song.title}${S.song.artist ? " · " + S.song.artist : ""}`;
   $("#ft").hidden = false;
@@ -547,7 +585,7 @@ function closeFineTune() {
   S.dirty = true;
 }
 function ftChanged(li) {
-  const l = S.lines[li]; l.autoChars = false;
+  const l = S.lines[li]; l.autoChars = false; ftResolve(l);
   const first = l.chars.find(u => !isPunct(u.c) && u.t != null);
   if (first) l.t = first.t;
   setLineEnds(); commitLines(true);
@@ -570,6 +608,9 @@ function ftSyncSel() {
   $("#ft-sel-c").textContent = f ? f.c : "—";
   $("#ft-sel-t").textContent = f && f.t != null ? fmt(f.t, 2) : "";
   $("#ft-sel-o").textContent = f ? `屬於：${{ prev: "上一句", cur: "這一句", next: "下一句" }[ftRole(FT.sel.li)]}` : "點一個字來選取";
+  { const fl = f && FT.flags && FT.flags.get(S.lines[FT.sel.li]);
+    const low = fl && fl.low && fl.low.includes(ftCharPos(S.lines[FT.sel.li])[FT.sel.i]);
+    $("#ft-sel-why").textContent = fl ? (low ? "這個字沒把握：" : "這句需檢查：") + (fl.reasons || []).join("、") : ""; }
   const l = f && S.lines[FT.sel.li], first = l && l.chars.findIndex(u => !isPunct(u.c)), last = l && l.chars.length - 1 - [...l.chars].reverse().findIndex(u => !isPunct(u.c));
   $("#ft-to-prev").disabled = !f || FT.sel.i !== first || FT.sel.li === 0 || l.chars.filter(u => !isPunct(u.c)).length < 2;
   $("#ft-to-next").disabled = !f || FT.sel.i !== last || FT.sel.li >= S.lines.length - 1 || l.chars.filter(u => !isPunct(u.c)).length < 2;
@@ -618,6 +659,7 @@ ftCv.addEventListener("pointermove", e => {
 });
 ftCv.addEventListener("pointerup", () => { const d = FT.drag; FT.drag = null; if (d && !d.seek && d.moved) ftChanged(d.li); });
 $("#ft-open").onclick = openFineTune;
+$("#ft-check").onclick = ftNextCheck;
 $("#ft-done").onclick = closeFineTune;
 $("#ft-prev").onclick = () => ftGo(FT.k - 1);
 $("#ft-next").onclick = () => ftGo(FT.k + 1);
@@ -639,6 +681,7 @@ document.addEventListener("keydown", e => {   // 視窗開著時，鍵盤只給�
   else if (k === "ArrowLeft" || k === "ArrowRight") { const d = k === "ArrowLeft" ? -1 : 1; if (e.shiftKey) ftNudge(0.05 * d); else ftSelStep(d); }
   else if (k === "Numpad5" || k === "Digit5") $("#ft-now").click();
   else if (k === "Numpad2" || k === "Digit2") { liveAdjust("cur", null, true); ftLines().forEach(ftEnsureChars); }
+  else if (k === "KeyN") ftNextCheck();
   else if (k === "PageUp") ftGo(FT.k - 1);
   else if (k === "PageDown") ftGo(FT.k + 1);
   else used = false;
@@ -3160,7 +3203,9 @@ $("#align-local").onclick = async () => {
     if (!S.song || S.song.id !== sid) return;
     const lyr = await reloadLyrState();
     const m = await api(`/api/songs/${sid}`);
-    afterAlign(lyr.lrc || $("#lrc").value, `對齊完成，已儲存${pct(m.align_ratio)}。可以打開「調整歌詞」微調`);
+    afterAlign(lyr.lrc || $("#lrc").value, m.align_method === "mms"
+      ? `對齊完成，已儲存。${m.align_check ? `有 ${m.align_check} 句沒把握：打開「逐字微調視窗」按 N 一句一句檢查` : "每句都有把握"}`
+      : `對齊完成，已儲存${pct(m.align_ratio)}。可以打開「調整歌詞」微調`);
     $("#align-cost").textContent = "";
   } catch (e) { st.textContent = e.cancelled ? "已取消" : e.message; }
   finally { bs.forEach(b => (b.disabled = false)); }
