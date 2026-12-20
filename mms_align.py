@@ -27,7 +27,20 @@ CJK = re.compile(r"[㐀-鿿豈-﫿\U00020000-\U0002ffff]")
 KANA = re.compile(r"[぀-ヿ]")
 UNIT_RE = re.compile(r"[A-Za-z0-9']+|[^\sA-Za-z0-9']")
 MODEL_URL = "https://dl.fbaipublicfiles.com/mms/torchaudio/ctc_alignment_mling_uroman/model.pt"
-LOW = 0.7   # 把握度低於這個值的字所在的句子標成「需檢查」（〈童話鎮〉：標 31% 的句子，涵蓋全部錯超過 0.3 秒的字）
+LOW = 0.6   # 把握度低於這個值的字所在的句子標成「需檢查」
+# 2.4.4 放寬：原本照〈童話鎮〉調的標準（0.7）用在實際的歌上，七成以上的句子都被標，太多了。
+# 唱歌時聲學比對分數本來就偏低，單獨一個「分數很低」或「長音＋轉音」不再單獨標；兩個以上的原因疊在一起才標。
+PENALTY = {"查不到讀音": 0.5, "聲學比對分數很低": 0.35, "聲學比對分數很低1": 0.2, "聲學比對分數偏低": 0.1,
+           "長音": 0.2, "轉音": 0.15, "合音重疊": 0.25, "主唱聲音很小": 0.45, "和前一字擠在一起": 0.5}
+CHECK_V = 2
+
+
+def still_flagged(reasons) -> bool:
+    """舊版（標準比較嚴）存下的需檢查句子，用新標準重新判斷（只有原因清單，所以是近似）。"""
+    rs = set(reasons or [])
+    if "聲學比對分數很低" in rs:
+        rs.discard("聲學比對分數偏低")
+    return 1.0 - sum(PENALTY.get(r, 0.0) for r in rs) < LOW
 
 _MODEL: dict = {}
 _opencc = None
@@ -301,28 +314,29 @@ def refine(units: list[dict], d: Path, notes: list) -> None:
         u["end"] = min(max(end, u["start"] + 0.1), lim)
     for i, u in enumerate(units):
         rs, score = [], 1.0
+        P_ = PENALTY
         if "查不到讀音" in u["reasons"]:
-            rs.append("查不到讀音"); score -= 0.5
+            rs.append("查不到讀音"); score -= P_["查不到讀音"]
         elif u["ctc"] < 0.15:
-            rs.append("聲學比對分數很低"); score -= 0.5 if u["nlet"] != 1 else 0.25
+            rs.append("聲學比對分數很低"); score -= P_["聲學比對分數很低"] if u["nlet"] != 1 else P_["聲學比對分數很低1"]
         elif u["ctc"] < 0.25:
-            rs.append("聲學比對分數偏低"); score -= 0.15 if u["nlet"] != 1 else 0.05
+            rs.append("聲學比對分數偏低"); score -= P_["聲學比對分數偏低"] if u["nlet"] != 1 else 0.05
         if u["end"] - u["start"] > 1.2:
-            rs.append("長音"); score -= 0.25
+            rs.append("長音"); score -= P_["長音"]
         inside = [m for a, b, m in notes if u["start"] + 0.08 < a < u["end"] - 0.05]
         if len(inside) >= 2 and max(inside) - min(inside) >= 2:
-            rs.append("轉音"); score -= 0.25
+            rs.append("轉音"); score -= P_["轉音"]
         if lead is not None and back is not None:
             k0 = int(u["start"] / 0.01)
             k1 = max(k0 + 5, int(u["end"] / 0.01))
             le = float(lead[k0:k1].mean()) if k1 <= len(lead) and k1 > k0 else 0.0
             be = float(back[k0:k1].mean()) if k1 <= len(back) and k1 > k0 else 0.0
             if be > 0.6 * le and be > 0.01:
-                rs.append("合音重疊"); score -= 0.3
+                rs.append("合音重疊"); score -= P_["合音重疊"]
             if le < 0.004:
-                rs.append("主唱聲音很小"); score -= 0.45
+                rs.append("主唱聲音很小"); score -= P_["主唱聲音很小"]
         if i and units[i - 1]["line"] == u["line"] and u["start"] - units[i - 1]["start"] < 0.07:
-            rs.append("和前一字擠在一起"); score -= 0.5
+            rs.append("和前一字擠在一起"); score -= P_["和前一字擠在一起"]
         u["conf"] = round(max(0.0, min(1.0, score)), 2)
         u["reasons"] = rs
 

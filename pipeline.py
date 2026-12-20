@@ -5453,7 +5453,8 @@ def mms_align_lines(d: Path, lines: list[str], skip=(), report=None) -> tuple[li
 
 
 def save_check(d: Path, check: list[dict], lines: list[str]) -> None:
-    atomic_write_text(d / CHECK_FILE, json.dumps({"lines": check, "texts": lines}, ensure_ascii=False))
+    import mms_align as M
+    atomic_write_text(d / CHECK_FILE, json.dumps({"v": M.CHECK_V, "lines": check, "texts": lines}, ensure_ascii=False))
 
 
 def local_align_job(song_id: str, lines: list[str]):
