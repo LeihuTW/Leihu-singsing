@@ -1738,6 +1738,13 @@ async function repitch(id) {
   catch (e) { toast(e.message); }
 }
 
+// 「貼上正確歌詞」框：換歌時自動帶入這首目前的歌詞（只有文字、每行一句），不會留著上一首貼的
+function fillRefLyrics(lrc) {
+  const el = $("#ref-lyrics"); if (!el) return;
+  el.value = String(lrc || "").split(/\r?\n/)
+    .map(x => x.replace(/^\s*(\[[^\]]*\])+/, "").replace(/<[^>]*>/g, "").trim())
+    .filter(Boolean).join("\n");
+}
 async function openSong(id) {
   pause();
   stopTap();
@@ -1758,6 +1765,7 @@ async function openSong(id) {
   applyLyrState(lyr);
   $("#lrc").value = lyr.lrc;
   setLines(lyr.lrc);
+  fillRefLyrics(lyr.lrc);
   const saved = store.get(`song:${id}`, {});
   // 歌曲資料裡的預設 KEY 比這台電腦上次記住的新（例如剛從表單匯入或改了預設 KEY）就用預設 KEY
   const useDefault = song.key_set_at && !(saved.at > song.key_set_at * 1000);
