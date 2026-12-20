@@ -3180,6 +3180,13 @@ $("#tap-hit").onclick = tapHit;
 $("#tap-stop").onclick = stopTap;
 
 /* 2.4.2：對齊歌詞。本機對齊：逐字對到歌聲（免費）；Claude 對齊：Claude 判斷每句對到哪一段，秒數由程式對準歌聲 */
+function rollNotice(text, ms = 3000) {   // 旋律區中間跳出提示，幾秒後自己消失
+  const el = $("#roll-notice"); if (!el) return;
+  clearTimeout(el._t1); clearTimeout(el._t2);
+  el.textContent = text; el.classList.remove("fade"); el.hidden = false;
+  el._t1 = setTimeout(() => el.classList.add("fade"), ms);
+  el._t2 = setTimeout(() => { el.hidden = true; el.classList.remove("fade"); }, ms + 400);
+}
 function afterAlign(lrc, msg) {
   $("#lrc").value = lrc; setLines(lrc);
   S.lines.forEach((l, i) => {   // 有逐字時間就用；沒有的句子才依旋律分配
@@ -3187,6 +3194,7 @@ function afterAlign(lrc, msg) {
   });
   setLineEnds(); commitLines(true);
   $("#align-state").textContent = msg;   // 顯示方式維持使用者原本的設定（不再自動改成「歌詞在旋律上」）
+  rollNotice("自動對齊完成");
 }
 const pct = r => r == null ? "" : `，對到 ${Math.round(r * 100)}% 的字`;
 $("#align").onclick = async () => {

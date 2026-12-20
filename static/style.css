@@ -556,3 +556,11 @@ body:not(.yt-on) .yt-only { display: none !important; }
 
 .ft-why { color: var(--warn, #e0a040); margin-left: 8px; font-size: 12px; }
 #ft-check[hidden] { display: none; }
+
+/* 2.4.3：旋律區中間的短暫提示（例如「自動對齊完成」），約 3 秒後淡出 */
+.roll-notice { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); z-index: 5;
+  padding: 12px 22px; border-radius: 10px; font-size: 18px; font-weight: 600;
+  background: var(--panel); color: var(--ink); border: 1px solid var(--accent);
+  box-shadow: 0 6px 24px rgba(0, 0, 0, .35); pointer-events: none; transition: opacity .4s; }
+.roll-notice[hidden] { display: none; }
+.roll-notice.fade { opacity: 0; }
