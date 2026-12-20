@@ -2624,6 +2624,7 @@ S.numLyr = store.get("numLyr", true);   // 2.3.3：九宮格 1／2／3 對準歌
 $("#cfg-numlyr").checked = S.numLyr;
 $("#cfg-numlyr").onchange = e => { S.numLyr = e.target.checked; store.set("numLyr", S.numLyr); };   // 2.3.2：播放中也能拖曳上方的句子標記
 function syncLyrButtons() {
+  if (!S.editLyr && S._lyrBefore != null) { S.showLyr = S._lyrBefore; S._lyrBefore = null; S.dirty = true; }   // 逐字調整結束：回到原本的顯示方式
   $("#lyr-drag").classList.toggle("on", S.dragLyr);
   $("#lyr-show").classList.toggle("on", S.showLyr);
   $("#lyr-edit").classList.toggle("on", S.editLyr);
@@ -2919,14 +2920,20 @@ function romaEdit(rb) {
 }
 $("#lyr-color").onclick = () => { S.charColor = !S.charColor; store.set("charColor", S.charColor); syncColorBtn(); toast(S.charColor ? "已開啟逐字上色" : "已關閉逐字上色：只標出正在唱的那一句", 2000); };
 syncColorBtn();
-$("#lyr-show").onclick = () => { S.showLyr = !S.showLyr; if (S.showLyr && !S.showMel) setShowMel(true); if (!S.showLyr) S.editLyr = false; store.set("showLyr", S.showLyr); syncLyrButtons(); };
+$("#lyr-show").onclick = () => { S._lyrBefore = null; S.showLyr = !S.showLyr; if (S.showLyr && !S.showMel) setShowMel(true); if (!S.showLyr) S.editLyr = false; store.set("showLyr", S.showLyr); syncLyrButtons(); };
 $("#lyr-drag").onclick = () => {
   S.dragLyr = !S.dragLyr; store.set("dragLyr", S.dragLyr);
   if (S.dragLyr && !S.showMel) setShowMel(true);
   syncLyrButtons();
   toast(S.dragLyr ? "拖曳歌詞：練唱中或暫停時，拖曳卷軸上方的句子標記就能調整那一句開始的時間" : "已關閉拖曳歌詞", 3500);
 };
-$("#lyr-edit").onclick = () => { S.editLyr = !S.editLyr; if (S.editLyr) { if (!S.showMel) setShowMel(true); S.showLyr = true; store.set("showLyr", true); if (S.playing) pause(); } syncLyrButtons(); };
+// 逐字調整時暫時把字顯示在旋律上（要看得到才能拖），關掉後回到使用者原本的顯示方式，不改設定
+$("#lyr-edit").onclick = () => {
+  S.editLyr = !S.editLyr;
+  if (S.editLyr) { S._lyrBefore = S.showLyr; if (!S.showMel) setShowMel(true); S.showLyr = true; if (S.playing) pause(); }
+  else if (S._lyrBefore != null) { S.showLyr = S._lyrBefore; S._lyrBefore = null; }
+  syncLyrButtons(); S.dirty = true;
+};
 syncLyrButtons();
 
 /* 逐句調整開始時間 */
@@ -3085,7 +3092,6 @@ $("#lyr-dist").onclick = () => {
   if (!S.lines.length) return toast("先要有含時間的歌詞");
   S.lines.forEach((l, i) => { l.chars = distributeChars({ ...l, chars: null }, lineLimit(i)); l.autoChars = false; });
   setLineEnds(); commitLines(true);
-  if (!S.showLyr) { S.showLyr = true; store.set("showLyr", true); syncLyrButtons(); }
   toast("已依旋律分配每個字的時間，可以按「調整」拖曳微調");
 };
 
@@ -3180,8 +3186,7 @@ function afterAlign(lrc, msg) {
     if (!l.chars || !l.chars.length || l.chars.every(c => c.t == null)) autoChars(l, i);
   });
   setLineEnds(); commitLines(true);
-  $("#align-state").textContent = msg;
-  if (!S.showLyr) { S.showLyr = true; store.set("showLyr", true); syncLyrButtons(); }
+  $("#align-state").textContent = msg;   // 顯示方式維持使用者原本的設定（不再自動改成「歌詞在旋律上」）
 }
 const pct = r => r == null ? "" : `，對到 ${Math.round(r * 100)}% 的字`;
 $("#align").onclick = async () => {
