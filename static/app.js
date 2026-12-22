@@ -1840,7 +1840,7 @@ async function loadAudio() {
     if (!S.song || S.song.id !== id || req !== S.audioReq) return;
     S.bufs = { lead: stems[0], back: stems[1], inst: stems[2] };
     S.dur = S.song.duration || stems[2].duration * S.speed;
-    S.guide = await renderGuide();
+    S.guide = renderGuide();
     $("#seek").max = String(S.dur);
     busy.hidden = true;
   } catch (e) {
@@ -1856,26 +1856,29 @@ async function loadAudio() {
 }
 
 /* 旋律導引音：依音符合成，跟著 KEY 與速度 */
-async function renderGuide() {
+let GUIDE_WAVE = null;
+function renderGuide() {
   if (!S.notes.length) return null;
-  const sr = 22050;
-  const len = Math.ceil((S.dur / S.speed + 1) * sr);
-  const oc = new OfflineAudioContext(1, len, sr);
-  const out = oc.createGain(); out.gain.value = 0.5; out.connect(oc.destination);
+  // 2.4.4：直接算出波形，不再替每個音符各開一個振盪器（以前開一首歌大半時間在等這個）
+  const sr = 22050, W = 4096;
+  if (!GUIDE_WAVE) {   // 三角波的一個週期（只留前幾個泛音，不會有雜音）
+    GUIDE_WAVE = new Float32Array(W);
+    for (let i = 0; i < W; i++) for (let k = 0; k < 5; k++) {
+      const h = 2 * k + 1; GUIDE_WAVE[i] += 8 / (Math.PI * Math.PI) * (k % 2 ? -1 : 1) / (h * h) * Math.sin(2 * Math.PI * h * i / W);
+    }
+  }
+  const buf = ac().createBuffer(1, Math.ceil((S.dur / S.speed + 1) * sr), sr), out = buf.getChannelData(0);
   for (const n of S.notes) {
     const s = n.s / S.speed, e = n.e / S.speed;
     if (e - s < 0.06) continue;
-    const o = oc.createOscillator();
-    o.type = "triangle";
-    o.frequency.value = 440 * Math.pow(2, (n.m + S.key - 69) / 12);
-    const g = oc.createGain();
-    g.gain.setValueAtTime(0, s);
-    g.gain.linearRampToValueAtTime(0.35, s + 0.02);
-    g.gain.setValueAtTime(0.35, Math.max(s + 0.03, e - 0.04));
-    g.gain.linearRampToValueAtTime(0, e);
-    o.connect(g).connect(out); o.start(s); o.stop(e + 0.01);
+    const a = Math.max(0, Math.round(s * sr)), len = Math.round((e - s) * sr), b = Math.min(out.length, a + len);
+    const step = 440 * Math.pow(2, (n.m + S.key - 69) / 12) / sr * W, up = 0.02 * sr, down = 0.04 * sr;
+    for (let i = a, ph = 0; i < b; i++, ph += step) {
+      const p = i - a, env = Math.min(1, p / up, (len - p) / down);
+      out[i] += 0.175 * env * GUIDE_WAVE[ph & (W - 1)];
+    }
   }
-  return oc.startRendering();
+  return buf;
 }
 
 /* ------------------------------------------------------------ 播放 */

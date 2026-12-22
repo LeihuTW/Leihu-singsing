@@ -56,17 +56,40 @@ def start_server(port: int) -> subprocess.Popen:
         cwd=str(ROOT), env=env, stdout=log, stderr=subprocess.STDOUT, creationflags=flags)
 
 
+def port_busy(port: int) -> bool:
+    """這個連接埠有沒有程式在用。用「能不能綁定」判斷，馬上就知道；
+    直接去連一個沒人用的埠，Windows 會重試、每個要等大約 2 秒。"""
+    s = socket.socket()
+    try:
+        s.bind(("127.0.0.1", port))
+        return False
+    except OSError:
+        return True
+    finally:
+        s.close()
+
+
 def wait_ready(base: str, proc: subprocess.Popen, timeout: float = 90) -> None:
     end = time.time() + timeout
+    port = int(base.rsplit(":", 1)[1])
     while time.time() < end:
         if proc.poll() is not None:
             raise RuntimeError("處理伺服器啟動失敗")
         try:
-            urllib.request.urlopen(base + "/api/songs", timeout=2).read()
+            socket.create_connection(("127.0.0.1", port), timeout=0.2).close()
+            urllib.request.urlopen(base + "/api/ping", timeout=10).read()
             return
         except Exception:
-            time.sleep(0.4)
+            time.sleep(0.05)
     raise RuntimeError("處理伺服器啟動逾時")
+
+
+SPLASH = """<!doctype html><html lang="zh-Hant-TW"><meta charset="utf-8"><style>
+html,body{height:100%;margin:0;background:#0E1318;color:#c9d4de;font-family:"Microsoft JhengHei UI","Microsoft JhengHei",sans-serif}
+body{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:18px}
+h1{font-size:26px;font-weight:600;margin:0}p{margin:0;font-size:14px;color:#8494a3}
+i{width:28px;height:28px;border:3px solid #26323d;border-top-color:#3fb8ad;border-radius:50%;animation:r 1s linear infinite}
+@keyframes r{to{transform:rotate(360deg)}}</style><h1>雷虎練唱台</h1><i></i><p>啟動中…</p></html>"""
 
 
 def allow_microphone(window, base_url: str, done: list) -> None:
@@ -322,45 +345,60 @@ def main():
     set_app_id()
     if already_running():
         os._exit(0)
-    try:
-        import webview
-    except Exception:
-        traceback.print_exc()
-        webview = None
-
+    t0 = time.time()
     preferred = int(os.environ.get("LIANTAI_PORT", "8765"))
     # 已有同一份練唱台在跑就共用；別的程式（或別份安裝）占用時改用其他連接埠
-    for p in range(preferred, preferred + 10):
-        if running_instance(p):
-            preferred = p
-            break
-    if running_instance(preferred):
-        port, proc = preferred, _Existing()
+    found = next((p for p in range(preferred, preferred + 10) if port_busy(p) and running_instance(p)), None)
+    if found:
+        port, proc = found, _Existing()
         print(f"{time.strftime('%Y-%m-%d %H:%M:%S')} 使用已在執行的練唱台伺服器")
     else:
         port = pick_port(preferred)
         proc = start_server(port)
         print(f"{time.strftime('%Y-%m-%d %H:%M:%S')} 練唱台桌面版：伺服器 pid {proc.pid}，http://127.0.0.1:{port}")
     base = f"http://127.0.0.1:{port}"
+    try:   # 伺服器已經在背景啟動了，同時載入視窗元件
+        import webview
+    except Exception:
+        traceback.print_exc()
+        webview = None
+    failed: list = []
     try:
-        if not isinstance(proc, _Existing):
-            wait_ready(base, proc)
         if webview is None:   # 視窗元件無法載入時改用瀏覽器，關閉伺服器前一直等待
+            if not isinstance(proc, _Existing):
+                wait_ready(base, proc)
             import webbrowser
             webbrowser.open(base + "/")
             proc.wait()
             return
         title = app_title()
         set_window_icon(title)
+        # 視窗先出現（顯示「啟動中」），伺服器好了再換成練唱台的畫面
         window = webview.create_window(
-            title, base + "/", width=1380, height=920, min_size=(960, 640),
+            title, html=SPLASH, width=1380, height=920, min_size=(960, 640),
             background_color="#0E1318", text_select=True, js_api=Api(base),
         )
         done: list = []
         window.events.loaded += lambda: allow_microphone(window, base, done)
-        if sys.platform == "win32":
-            threading.Thread(target=global_hotkeys, args=(window,), daemon=True, name="hotkeys").start()
-        webview.start(private_mode=False, storage_path=str(ROOT / ".webview"))
+
+        def boot():
+            try:
+                if not isinstance(proc, _Existing):
+                    wait_ready(base, proc)
+                window.load_url(base + "/")
+                print(f"{time.strftime('%Y-%m-%d %H:%M:%S')} 伺服器就緒，啟動花了 {time.time() - t0:.1f} 秒", flush=True)
+                if sys.platform == "win32":
+                    threading.Thread(target=global_hotkeys, args=(window,), daemon=True, name="hotkeys").start()
+            except Exception as e:
+                traceback.print_exc()
+                failed.append(e)
+                try:
+                    window.destroy()
+                except Exception:
+                    pass
+        webview.start(boot, private_mode=False, storage_path=str(ROOT / ".webview"))
+        if failed:   # 伺服器起不來：關掉視窗，由最外層跳出說明（使用者自己關視窗的不算）
+            raise failed[0]
     finally:
         proc.terminate()
         try:

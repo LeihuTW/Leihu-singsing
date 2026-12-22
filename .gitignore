@@ -21,3 +21,8 @@ installer/out/
 hotkeys_status.json
 .hotkeys_pause
 setlist.json
+.song_cache.json
+.duet_cleaned
+.hui_fixed
+.twp_fixed.json
+queue.json

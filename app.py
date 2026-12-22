@@ -70,6 +70,12 @@ logging.getLogger("werkzeug").addFilter(_QuietPolls())
 
 # ---------------------------------------------------------------- 狀態與設定
 
+@app.get("/api/ping")
+def ping():
+    """桌面視窗用來確認伺服器已經起來（不做任何事，馬上回）。"""
+    return jsonify(ok=True)
+
+
 @app.get("/api/status")
 def status():
     cfg = P.load_config()
@@ -652,6 +658,23 @@ def job_top(jid):
     return jsonify(ok=True)
 
 
+_LOUD_BUSY: set = set()
+
+
+def _refresh_loudness(sid: str) -> None:
+    d = P.song_dir(sid)
+    if sid in _LOUD_BUSY or P.read_meta(d).get("combo_lufs_sig") == P._stems_sig(d):
+        return
+    _LOUD_BUSY.add(sid)
+
+    def run():
+        try:
+            P.measure_stem_loudness(d)
+        finally:
+            _LOUD_BUSY.discard(sid)
+    threading.Thread(target=run, daemon=True, name="loudness-refresh").start()
+
+
 @app.get("/api/songs/<sid>")
 def song(sid):
     d = P.song_dir(sid)
@@ -666,7 +689,10 @@ def song(sid):
     if meta.get("lufs") is None and meta.get("steps", {}).get("import"):
         meta = P.measure_loudness(d)   # 舊歌曲第一次開啟時補量響度（約 1 秒）
     if meta.get("steps", {}).get("separate"):
-        meta = P.measure_stem_loudness(d)   # 各音軌組合的響度（只算一次，分軌重新處理後重算）
+        if not meta.get("combo_lufs"):
+            meta = P.measure_stem_loudness(d)   # 各音軌組合的響度（只算一次）
+        else:
+            _refresh_loudness(sid)   # 分軌後來變過：先用原本的數字開歌，在背景重算，不讓使用者等
     meta["norm_gain_db"] = P.norm_gain_db(meta)
     meta["norm_target"] = P.TARGET_LUFS
     meta["norm_range"] = [P.NORM_MIN_DB, P.NORM_MAX_DB]
@@ -2490,6 +2516,8 @@ def storage_cleaner() -> None:
     while True:
         try:
             _clean_library()
+            P.list_songs()
+            P.save_song_cache()
         except Exception as e:
             P.log_error("storage_cleaner", e)
         time.sleep(600)
@@ -2703,12 +2731,16 @@ def update_install():
 def main():
     P.LIB.mkdir(exist_ok=True)
     watch_parent()
-    resume_downloads()
+    P.load_song_cache()
     threading.Thread(target=prefetcher, daemon=True, name="prefetch").start()
     threading.Thread(target=loudness_backfill, daemon=True, name="loudness").start()
     threading.Thread(target=live_light_upgrade, daemon=True, name="live-light").start()
     threading.Thread(target=lead_fix_sweep, daemon=True, name="lead-fix").start()
-    restore_queue()   # 先排回上次的佇列，再開始存新的
+
+    def restore():   # 要讀整個歌曲庫，放背景做，畫面不用等它
+        resume_downloads()
+        restore_queue()   # 先排回上次的佇列，queue_saver 才開始存新的
+    threading.Thread(target=restore, daemon=True, name="restore").start()
     threading.Thread(target=queue_saver, daemon=True, name="queue-saver").start()
     threading.Thread(target=unfinished_sweep, daemon=True, name="unfinished").start()
     threading.Thread(target=storage_cleaner, daemon=True, name="storage-cleaner").start()

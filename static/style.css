@@ -564,3 +564,6 @@ body:not(.yt-on) .yt-only { display: none !important; }
   box-shadow: 0 6px 24px rgba(0, 0, 0, .35); pointer-events: none; transition: opacity .4s; }
 .roll-notice[hidden] { display: none; }
 .roll-notice.fade { opacity: 0; }
+
+/* 2.4.4：幾百首歌時，畫面外的歌先不排版，歌曲庫開啟和切換比較快 */
+#songs > .song { content-visibility: auto; contain-intrinsic-size: auto 92px; }
