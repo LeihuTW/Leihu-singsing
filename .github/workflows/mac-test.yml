@@ -1,0 +1,32 @@
+name: Mac test
+on:
+  push:
+    branches: [mac-test]
+permissions:
+  contents: read
+jobs:
+  mac:
+    runs-on: macos-15
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build
+        run: |
+          python3 -m venv /tmp/b && /tmp/b/bin/pip -q install pillow && /tmp/b/bin/python mac/build.py
+          mkdir /tmp/dl && ditto -x -k installer/out/*Mac-beta.zip /tmp/dl
+          xattr -w com.apple.quarantine "0081;00000000;Chrome;" "/tmp/dl/雷虎練唱台.app"
+          echo "::notice title=機器::$(sw_vers -productVersion) $(sysctl -n machdep.cpu.brand_string) $(sysctl -n hw.ncpu) cores $(($(sysctl -n hw.memsize)/1073741824)) GB"
+      - name: Install
+        run: |
+          s=$(date +%s)
+          LEIHU_NO_TERMINAL=1 "/tmp/dl/雷虎練唱台.app/Contents/MacOS/launcher" > /tmp/install.txt 2>&1; rc=$?
+          t=$(tr '\r' '\n' < /tmp/install.txt | grep -v 總進度 | tail -45 | sed 's/%/%25/g' | awk '{printf "%s%%0A",$0}' | cut -c1-3500)
+          echo "::notice title=安裝 rc=$rc $(( $(date +%s)-s )) 秒::$t"
+          exit $rc
+      - name: Run
+        env: {TEST_HQ: "1"}
+        run: |
+          open "/tmp/dl/雷虎練唱台.app" || "/tmp/dl/雷虎練唱台.app/Contents/MacOS/launcher"
+          sleep 5
+          pgrep -f LeihuLiantai/desktop_mac.py || { echo "::notice title=open::open 沒有啟動，改直接執行"; "/tmp/dl/雷虎練唱台.app/Contents/MacOS/launcher"; }
+          "$HOME/Library/Application Support/LeihuLiantai/.venv/bin/python" mac/ci_test.py

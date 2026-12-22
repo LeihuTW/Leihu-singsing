@@ -567,3 +567,4 @@ body:not(.yt-on) .yt-only { display: none !important; }
 
 /* 2.4.4：幾百首歌時，畫面外的歌先不排版，歌曲庫開啟和切換比較快 */
 #songs > .song { content-visibility: auto; contain-intrinsic-size: auto 92px; }
+body:not(.mac) .mac-only, body.mac .win-only { display: none !important; }

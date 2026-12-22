@@ -64,6 +64,7 @@ DEFAULT_CONFIG = {
     "queue_paused": False,   # 2.1.1：使用者按了「全部暫停」（重開程式後仍維持暫停）   # 2.1.1：沒在直播時兩首同時分離（顯示卡記憶體 10 GB 以上建議）
     "streaming_apps": ["obs64.exe", "obs32.exe", "VTube Studio.exe", "Streamlabs OBS.exe", "XSplit.Core.exe", "vMix64.exe"],
     "karaoke_model": "UVR_MDXNET_KARA_2.onnx",
+    "mac_hq": False,   # Mac 測試版：用 Apple 晶片跑高品質分離（預設關閉，比較慢）
     "karaoke_quality": "auto",   # auto：有顯示卡用高品質（Roformer）；standard；high
     "karaoke_overlap": 2,
     "auto_fine": True,   # 合音多的歌，處理完自動排一次最精細的主唱分離（排在佇列最後）   # 高品質主唱分離的重疊次數：2＝快（建議），4＝模型預設、約慢一倍
@@ -133,6 +134,7 @@ def module_status() -> dict:
 
 _CUDA_OK = None
 CUDA_NOTE = ""
+MAC = sys.platform == "darwin"
 IN_WORKER = False   # True：這裡是顯示卡子程式（gpu_worker.py），可以載入 PyTorch／CUDA
 _GPU_INFO: dict | None = None
 _GPU_INFO_LOCK = threading.Lock()
@@ -221,6 +223,21 @@ def cuda_ok() -> bool:
                      "執行開始選單的「雷虎練唱台 修復與更新」可改裝相容的版本。")
         print(f"[cuda] 顯示卡無法使用，改用 CPU：{type(e).__name__}: {str(e)[:300]}", flush=True)
     return _CUDA_OK
+
+
+def hq_auto(cfg: dict | None = None) -> bool:
+    """品質設「自動」時要不要用高品質模型：有 NVIDIA 顯示卡，或 Mac 上自己打開「高品質分離」。"""
+    if MAC:
+        return bool((cfg if cfg is not None else load_config()).get("mac_hq"))
+    return cuda_ok()
+
+
+def show_file(p: Path) -> None:
+    """在檔案總管／Finder 裡顯示檔案。"""
+    if sys.platform == "win32":
+        subprocess.Popen(["explorer", "/select,", str(p)])
+    elif MAC:
+        subprocess.Popen(["open", "-R", str(p)])
 
 
 # ---------------------------------------------------------------- 檔案
@@ -1843,13 +1860,13 @@ def hqv_status() -> dict:
     return dict(HQV_DL)
 
 
-NO_GPU_NOTE = "（沒有偵測到顯示卡，這首用標準模式）"
+NO_GPU_NOTE = "（標準模式）" if MAC else "（沒有偵測到顯示卡，這首用標準模式）"
 
 
 def vocal_model(cfg: dict) -> str:
     """要用的人聲／伴奏分離模型。高品質模型還沒下載好時，這首先用標準模型，模型在背景下載。"""
     q = cfg.get("vocal_quality", "auto")
-    if (q == "high" or (q == "auto" and cuda_ok())) and _HQ_FAIL["vocal"] < 2:
+    if (q == "high" or (q == "auto" and hq_auto(cfg))) and _HQ_FAIL["vocal"] < 2:
         if hqv_ready():
             return HQ_VOCAL
         start_hqv_download()
@@ -1859,7 +1876,7 @@ def vocal_model(cfg: dict) -> str:
 def karaoke_model(cfg: dict) -> str:
     """要用的主唱／合音分離模型。高品質模型還沒下載好時，這首先用標準模型，模型在背景下載。"""
     q = cfg.get("karaoke_quality", "auto")
-    if (q == "high" or (q == "auto" and cuda_ok())) and _HQ_FAIL["kara"] < 2:
+    if (q == "high" or (q == "auto" and hq_auto(cfg))) and _HQ_FAIL["kara"] < 2:
         if hq_ready():
             return HQ_KARAOKE
         start_hq_download()
@@ -2309,9 +2326,9 @@ def separate_uvr(d: Path, cfg: dict, report) -> None:
     vmodel = vocal_model(cfg)
     vhq = vmodel == HQ_VOCAL
     ensure_model(vmodel, _dl_report(report, "人聲分離模型", 0.07))
-    vlabel = "分離人聲與伴奏" + ("（直播中：CPU 輕量處理，下播後自動補做高品質）" if cpu else "") + ("（高品質）" if vhq else NO_GPU_NOTE if not cpu and not cuda_ok() else "（高品質模型下載中，這首先用標準模型）" if HQV_DL["state"] == "downloading" else "")
+    vlabel = "分離人聲與伴奏" + ("（直播中：CPU 輕量處理，下播後自動補做高品質）" if cpu else "") + ("（高品質）" if vhq else NO_GPU_NOTE if not cpu and not hq_auto(cfg) else "（高品質模型下載中，這首先用標準模型）" if HQV_DL["state"] == "downloading" else "")
     report(vlabel, 0.08)
-    if not vhq and not cpu and not cuda_ok():   # 2.3.7：沒有顯示卡自動用標準，歌曲下方也寫出原因
+    if not vhq and not cpu and not MAC and not cuda_ok():   # 2.3.7：沒有顯示卡自動用標準，歌曲下方也寫出原因
         with _META_LOCK:
             meta = read_meta(d)
             msg = "沒有偵測到顯示卡，這首用標準模式分離（高品質模式需要 NVIDIA 顯示卡）"
@@ -2356,7 +2373,7 @@ def separate_uvr(d: Path, cfg: dict, report) -> None:
     kara = karaoke_model(cfg)
     hq = kara == HQ_KARAOKE
     waiting = not hq and HQ_DL["state"] == "downloading"
-    label = "把人聲分成主唱與合音" + ("（高品質）" if hq else NO_GPU_NOTE if not cpu and not cuda_ok() else "（高品質模型下載中，這首先用標準模型）" if waiting else "")
+    label = "把人聲分成主唱與合音" + ("（高品質）" if hq else NO_GPU_NOTE if not cpu and not hq_auto(cfg) else "（高品質模型下載中，這首先用標準模型）" if waiting else "")
     if not hq:
         ensure_model(kara, _dl_report(report, "主唱分離模型", 0.35))
     report(label, 0.35)
@@ -3932,7 +3949,7 @@ def wants_hq(cfg: dict) -> bool:
     """這台電腦平常會不會用高品質（較慢、較吃顯示卡）的分離模型。"""
     def hq(key):
         q = cfg.get(key, "auto")
-        return q == "high" or (q == "auto" and cuda_ok())
+        return q == "high" or (q == "auto" and hq_auto(cfg))
     return hq("vocal_quality") or hq("karaoke_quality")
 
 
@@ -3940,7 +3957,7 @@ def hq_models_ready(cfg: dict) -> bool:
     """平常要用的高品質模型都下載好了（直播後補做才有意義）。"""
     def hq(key):
         q = cfg.get(key, "auto")
-        return q == "high" or (q == "auto" and cuda_ok())
+        return q == "high" or (q == "auto" and hq_auto(cfg))
     return (not hq("vocal_quality") or hqv_ready()) and (not hq("karaoke_quality") or hq_ready())
 
 

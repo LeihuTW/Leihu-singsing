@@ -4624,10 +4624,12 @@ async function openSettings(focusUsage) {
   fillOutDevices(cfg.audio_out || "", cfg.monitor_out || "");
   $("#cfg-sep").value = cfg.separation_model;
   $("#cfg-kara").value = cfg.karaoke_model;
+  $("#cfg-machq").checked = !!cfg.mac_hq;
   $("#cfg-kq").value = cfg.karaoke_quality || "auto";
   $("#cfg-vq").value = cfg.vocal_quality || "auto";
   api("/api/status").then(st => {   // 2.3.7：沒有顯示卡時說明會改用標準模式
-    if (st.modules && !st.modules.cuda) $("#qual-note").textContent = "這台電腦沒有偵測到可用的 NVIDIA 顯示卡，分離會自動改用標準模式（處理時會顯示原因）；裝好顯示卡和驅動後會自動改用高品質。多人輪流唱的歌，在練唱畫面「⋯ › 重新處理這首」選「合唱歌」。";
+    if (st.mac) $("#qual-note").textContent = "Mac 測試版預設用標準模式分離；想要更乾淨可以打開下面的「用高品質模型分離」。多人輪流唱的歌，在練唱畫面「⋯ › 重新處理這首」選「合唱歌」。";
+    else if (st.modules && !st.modules.cuda) $("#qual-note").textContent = "這台電腦沒有偵測到可用的 NVIDIA 顯示卡，分離會自動改用標準模式（處理時會顯示原因）；裝好顯示卡和驅動後會自動改用高品質。多人輪流唱的歌，在練唱畫面「⋯ › 重新處理這首」選「合唱歌」。";
   }).catch(() => {});
   $("#cfg-pause-live").checked = cfg.pause_while_streaming !== false;
   $("#cfg-parallel").checked = !!cfg.parallel_separation && st.parallel_ok !== false;
@@ -4664,7 +4666,7 @@ async function saveSettings(extra = {}) {
     await api("/api/config", { json: {
       anthropic_api_key: $("#cfg-key").value, claude_model: $("#cfg-model").value.trim(),
       whisper_model: $("#cfg-whisper").value, lyrics_language: $("#cfg-lang").value,
-      convert_to_taiwan: $("#cfg-tw").checked, auto_recognize_lyrics: $("#cfg-autorec").checked, global_hotkeys: $("#cfg-hotkeys").checked, font: $("#cfg-font").value, audio_out: $("#cfg-out").value, monitor_out: $("#cfg-mon").value, separation_model: $("#cfg-sep").value.trim(),
+      convert_to_taiwan: $("#cfg-tw").checked, auto_recognize_lyrics: $("#cfg-autorec").checked, global_hotkeys: $("#cfg-hotkeys").checked, mac_hq: $("#cfg-machq").checked, font: $("#cfg-font").value, audio_out: $("#cfg-out").value, monitor_out: $("#cfg-mon").value, separation_model: $("#cfg-sep").value.trim(),
       karaoke_model: $("#cfg-kara").value.trim(), karaoke_quality: $("#cfg-kq").value, vocal_quality: $("#cfg-vq").value, pause_while_streaming: $("#cfg-pause-live").checked, parallel_separation: $("#cfg-parallel").checked, karaoke_overlap: +$("#cfg-kov").value, auto_fine: $("#cfg-autofine").checked, pitch_model: $("#cfg-pitch").value,
       balance_usd: $("#cfg-balance").value.trim().replace(/^US\$|^\$/, ""), ...extra,
     } });
@@ -4705,6 +4707,12 @@ $("#cfg-clear-key").onclick = () => { $("#cfg-key").value = ""; saveSettings({ a
 $("#settings").addEventListener("click", e => { if (e.target.id === "settings") { hkStop(); $("#settings").hidden = true; } });
 
 /* ------------------------------------------------------------ 啟動 */
+api("/api/status").then(st => {
+  if (!st.mac) return;   // Mac 測試版：沒有全域快捷鍵與直播軟體偵測，拿掉這些說明；連著 /api/alive，關掉視窗伺服器才知道要結束
+  document.body.classList.add("mac");
+  document.querySelectorAll("[title]").forEach(e => { e.title = e.title.replace(/（Ctrl\+Alt\+[^）]*）/g, ""); });
+  window._alive = new EventSource("/api/alive");
+}).catch(() => {});
 loadSongs().catch(e => toast(e.message));
 pollJobs();
 requestAnimationFrame(frame);

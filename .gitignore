@@ -26,3 +26,5 @@ setlist.json
 .hui_fixed
 .twp_fixed.json
 queue.json
+installer/payload-mac-uv.whl
+.installed_build

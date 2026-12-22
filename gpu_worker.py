@@ -138,6 +138,8 @@ def t_separate(P, progress, model: str, inp: str, out: str, overlap: int, autoca
         import torch  # noqa: F401  先載入 PyTorch 的 CUDA 函式庫，ONNX 會沿用同一份
     except Exception:
         pass
+    if P.MAC and os.environ.get("LEIHU_CPU_WORKER"):   # Mac：直播模式的輕量處理真的只用 CPU
+        torch.backends.mps.is_available = lambda: False
     from audio_separator.separator import Separator
     sep = Separator(output_dir=out, model_file_dir=str(P.MODELS / "uvr"),
                     output_format="WAV", sample_rate=P.SR, use_autocast=autocast,

@@ -24,7 +24,7 @@ import time
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent
-PY = Path(sys.executable).with_name("python.exe")
+PY = Path(sys.executable).with_name("python.exe") if sys.platform == "win32" else Path(sys.executable)
 PYW = Path(sys.executable).with_name("pythonw.exe")
 SP = Path(sys.prefix) / "Lib" / "site-packages"
 (ROOT / "logs").mkdir(exist_ok=True)
@@ -145,7 +145,10 @@ def probe(code: str, timeout: int = 90) -> tuple[bool, str]:
         last = (out or "").strip().splitlines()
         return p.returncode == 0, last[-1] if last else ""
     except subprocess.TimeoutExpired:
-        subprocess.run(["taskkill", "/PID", str(p.pid), "/T", "/F"], capture_output=True)
+        if sys.platform == "win32":
+            subprocess.run(["taskkill", "/PID", str(p.pid), "/T", "/F"], capture_output=True)
+        else:
+            p.kill()
         p.communicate()
         return False, "逾時（卡住）"
 

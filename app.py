@@ -76,20 +76,55 @@ def ping():
     return jsonify(ok=True)
 
 
+# Mac 版的畫面開在 Chrome（或預設瀏覽器）裡，沒有「視窗關掉」的事件：畫面開著時會一直連著 /api/alive，
+# 全部斷線超過幾秒（關掉視窗，不是重新整理）就結束伺服器，和 Windows 關視窗就結束一樣
+ALIVE = {"n": 0, "ever": False, "since": time.monotonic()}
+_alive_lock = threading.Lock()
+
+
+@app.get("/api/alive")
+def alive():
+    def gen():
+        with _alive_lock:
+            ALIVE["n"] += 1
+            ALIVE["ever"] = True
+        try:
+            while True:
+                yield ": ok\n\n"
+                time.sleep(2)
+        finally:
+            with _alive_lock:
+                ALIVE["n"] -= 1
+                ALIVE["since"] = time.monotonic()
+    return app.response_class(gen(), mimetype="text/event-stream", headers={"Cache-Control": "no-store"})
+
+
+def exit_when_closed() -> None:
+    """--exit-when-closed（Mac 版）：畫面都關掉 10 秒後結束；一直沒有畫面連上來，5 分鐘後結束。"""
+    while True:
+        time.sleep(1)
+        with _alive_lock:
+            idle = 0 if ALIVE["n"] else time.monotonic() - ALIVE["since"]
+            limit = 10 if ALIVE["ever"] else 300
+        if idle > limit:
+            print("[mac] 畫面已關閉，結束練唱台", flush=True)
+            os._exit(0)
+
+
 @app.get("/api/status")
 def status():
     cfg = P.load_config()
     mods = P.module_status()
     q = cfg.get("karaoke_quality", "auto")
-    hq = P.hq_status() if (q == "high" or (q == "auto" and mods.get("cuda"))) else None
+    hq = P.hq_status() if (q == "high" or (q == "auto" and (cfg.get("mac_hq") if P.MAC else mods.get("cuda")))) else None
     vq = cfg.get("vocal_quality", "auto")
-    hqv = P.hqv_status() if (vq == "high" or (vq == "auto" and mods.get("cuda"))) else None
+    hqv = P.hqv_status() if (vq == "high" or (vq == "auto" and (cfg.get("mac_hq") if P.MAC else mods.get("cuda")))) else None
     if request.args.get("live") == "1":
         P.live_touch()
     live = P.live_status(cfg)
     live["holding"] = jobs.holding
     live["paused"] = jobs.paused
-    return jsonify(version=VERSION, root=str(P.ROOT), modules=mods, cuda_note=P.CUDA_NOTE, hq=hq,
+    return jsonify(version=VERSION, mac=P.MAC, root=str(P.ROOT), modules=mods, cuda_note=P.CUDA_NOTE, hq=hq,
                    vram=(P.gpu_info(block=False) or {}).get("vram"), parallel_ok=P.parallel_ok(),
                    hq_model=P.HQ_KARAOKE, hqv=hqv, live=live, yt=bool(cfg.get("yt_enabled")),
                    claude_ready=bool(cfg.get("anthropic_api_key") or os.environ.get("ANTHROPIC_API_KEY")),
@@ -519,9 +554,7 @@ def sheet_template():
     out = P.downloads_dir() / P.APP_NAME / "歌單範本.csv"
     out.parent.mkdir(parents=True, exist_ok=True)
     shutil.copyfile(P.ROOT / "static" / "song-list-template.csv", out)
-    if sys.platform == "win32":
-        import subprocess
-        subprocess.Popen(["explorer", "/select,", str(out)])
+    P.show_file(out)
     return jsonify(path=str(out))
 
 
@@ -2075,9 +2108,7 @@ def export_songlist():
 
 
 def _reveal(p: Path) -> None:
-    if sys.platform == "win32":
-        import subprocess
-        subprocess.Popen(["explorer", "/select,", str(p)])
+    P.show_file(p)
 
 
 @app.post("/api/setlist/add")
@@ -2153,6 +2184,9 @@ def open_app():
     這個視窗是一般瀏覽器程式，分享它時畫面和音樂會一起送出。
     用獨立的設定資料夾，所以是自己一個程式，不會混到其他分頁的聲音。"""
     url = f"http://{HOST}:{PORT}/"
+    if P.MAC:
+        import desktop_mac
+        return jsonify(ok=True, app=desktop_mac.open_window(url))
     exe = _app_browser()
     if exe:
         prof = P.ROOT / ".appwin"
@@ -2731,6 +2765,8 @@ def update_install():
 def main():
     P.LIB.mkdir(exist_ok=True)
     watch_parent()
+    if "--exit-when-closed" in sys.argv:
+        threading.Thread(target=exit_when_closed, daemon=True, name="exit-when-closed").start()
     P.load_song_cache()
     threading.Thread(target=prefetcher, daemon=True, name="prefetch").start()
     threading.Thread(target=loudness_backfill, daemon=True, name="loudness").start()
