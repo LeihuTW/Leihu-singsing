@@ -1872,6 +1872,34 @@ def _lyric_spans(d: Path) -> list[tuple[float, float]]:
     return out
 
 
+def _back_ranges(d: Path) -> list[tuple[float, float]]:
+    """使用者指定「整段當合音」的段落（meta["back_ranges"]）。"""
+    out = []
+    for r in read_meta(d).get("back_ranges") or []:
+        try:
+            a, b = float(r[0]), float(r[1])
+        except (TypeError, ValueError, IndexError):
+            continue
+        if b > a:
+            out.append((a, b))
+    return out
+
+
+def lead_gap_check(d: Path, lead_m: np.ndarray, back_m: np.ndarray, sr: int):
+    """_lead_gap_gain，但避開使用者指定為合音的段落：那幾段主唱本來就該沒聲音，不能當成「主唱被分到合音」搬回去
+    （〈醉清風〉的男聲 RAP 就這樣被搬回主唱過）。"""
+    rs = _back_ranges(d)
+    spans = [(a, b) for a, b in _lyric_spans(d) if not any(a < z and b > st for st, z in rs)]
+    g, sec, stats = _lead_gap_gain(lead_m, back_m, sr, spans)
+    if g is not None and rs:
+        for a, b in rs:
+            g[max(0, int(a * sr)):max(0, int(b * sr))] = 0.0
+        sec = float((g > 0.5).sum()) / sr
+        if sec < 1.0:
+            return None, 0.0, stats
+    return g, sec, stats
+
+
 def _span_mask(spans, n: int, pad: float = 0.0) -> np.ndarray:
     """每 0.1 秒一格：這格在不在歌詞句子裡（前後多算 pad 秒）。"""
     m = np.zeros(n, dtype=bool)
@@ -1991,7 +2019,7 @@ def fix_lead_gaps(d: Path) -> float:
     lead, back = read_audio(lp), read_audio(bp)
     n = min(lead.shape[-1], back.shape[-1])
     lead, back = lead[..., :n], back[..., :n]
-    g, sec, stats = _lead_gap_gain(lead.mean(axis=0), back.mean(axis=0), SR, _lyric_spans(d))
+    g, sec, stats = lead_gap_check(d, lead.mean(axis=0), back.mean(axis=0), SR)
     if g is not None:
         save_stem(d, "lead", lead + back * g)
         save_stem(d, "back", back * (1 - g))
@@ -2377,6 +2405,13 @@ def is_acapella(d: Path) -> bool:
 
 
 def step_separate(d: Path, cfg: dict, report) -> None:
+    try:
+        _step_separate(d, cfg, report)
+    finally:   # 失敗、取消時也清掉分離用的暫存（幾百 MB）；還被子程式開著刪不掉的，clean_song 之後會再清
+        shutil.rmtree(d / "_sep", ignore_errors=True)
+
+
+def _step_separate(d: Path, cfg: dict, report) -> None:
     notes = []
     method = "dsp"
     if module_status()["uvr"]:
@@ -2413,11 +2448,28 @@ def step_separate(d: Path, cfg: dict, report) -> None:
         write_meta(d, meta)
 
 
+BACK_RANGES_V = 1   # 沒有這個記號的歌：2.4.3 以前指定的段落可能被自動檢查搬回主唱過，要重新套用一次
+
+
+def back_ranges_job(song_id: str, after=None):
+    """把指定為合音的段落重新套用到目前的分軌，再重新分析旋律。"""
+    def run(report):
+        d = song_dir(song_id)
+        report("把指定的段落搬到合音", 0.1)
+        if apply_back_ranges(d):
+            for old in [*d.glob("v_*"), *d.glob("v2_*")]:
+                shutil.rmtree(old, ignore_errors=True)   # 移調、變速的舊版本要重做
+            step_pitch(d, load_config(), report)
+            if after:
+                after(song_id)
+    return run
+
+
 def apply_back_ranges(d: Path) -> bool:
     """2.4.3：使用者指定「這段整段當合音」（meta["back_ranges"] = [[開始秒, 結束秒], ...]）：
     主唱軌在這段的聲音全部搬到合音軌。例如〈醉清風〉男聲 RAP：卡拉OK（伴奏＋合音）要聽得到、主唱軌和旋律線不要有。
     每次重新分離後都會自動再做一次。"""
-    rs = [r for r in (read_meta(d).get("back_ranges") or []) if isinstance(r, (list, tuple)) and len(r) == 2]
+    rs = _back_ranges(d)
     if not rs:
         return False
     lp, bp = stem_path(d, "lead"), stem_path(d, "back")
@@ -2442,6 +2494,7 @@ def apply_back_ranges(d: Path) -> bool:
     moved = lead * mask[:, None]
     save_stem(d, "back", (back + moved).T, sr)
     save_stem(d, "lead", (lead - moved).T, sr)
+    update_meta(d, back_ranges_v=BACK_RANGES_V)
     print(f"[separate] {d.name}：{len(rs)} 段指定為合音，主唱搬到合音軌", flush=True)
     return True
 
@@ -3235,6 +3288,68 @@ def step_variant(d: Path, key: int, speed: float, report) -> None:
 def variant_ready(d: Path, key: int, speed: float) -> bool:
     vd = variant_dir(d, key, speed)
     return all(stem_path(vd, s).exists() for s in STEMS)
+
+
+TEMP_KEEP_S = 2 * 3600       # 分離、寫檔的暫存：超過 2 小時沒動＝中斷留下來的
+PREVIEW_KEEP_S = 24 * 3600   # 錄音試聽用的暫存 WAV：放一天，要再聽會自動重做
+
+
+def _tree_info(p: Path) -> tuple[int, float]:
+    """資料夾裡檔案的總大小、最後修改時間。"""
+    size, last = 0, p.stat().st_mtime
+    for f in p.rglob("*"):
+        try:
+            st = f.stat()
+        except OSError:
+            continue
+        last = max(last, st.st_mtime)
+        if f.is_file():
+            size += st.st_size
+    return size, last
+
+
+def clean_song(d: Path, used: float = 0.0, variant_idle: float = 1800.0) -> int:
+    """2.4.4：清掉一首歌用不到的檔案，回傳釋放的位元組。
+    - 移調／變速版本只留「預設 KEY」（原 KEY 就是分軌本身，不在這裡）；其他的閒置 variant_idle 秒後刪掉，要用會自動重做。
+      used：這首最近一次用到移調版本的時間。
+    - 中斷留下來的分離暫存、寫到一半的 .tmp。
+    - 錄音試聽的暫存 WAV（*.vocal_*.wav、*.preview.wav）。錄音本身（takes/編號.wav）絕對不碰。"""
+    now, freed = time.time(), 0
+    meta = read_meta(d)
+    if not meta.get("id"):
+        return 0   # 資料讀不到：什麼都不動
+    try:
+        key = int(meta.get("key") or 0)
+    except (TypeError, ValueError):
+        return 0
+    keep = f"v2_k{key:+d}_s100" if key else None
+    for v in [*d.glob("v_k*"), *d.glob("v2_k*")]:
+        if not v.is_dir() or v.name == keep:
+            continue
+        size, last = _tree_info(v)
+        if now - max(last, used) < variant_idle:
+            continue
+        shutil.rmtree(v, ignore_errors=True)
+        freed += size if not v.exists() else 0
+    sep = d / "_sep"
+    if sep.is_dir():
+        size, last = _tree_info(sep)
+        if now - last > TEMP_KEEP_S:
+            shutil.rmtree(sep, ignore_errors=True)
+            freed += size if not sep.exists() else 0
+    old = [(f, TEMP_KEEP_S) for f in (*d.glob("*.tmp"), *d.glob("*.tmp.*"), *d.glob("v2_k*/*.tmp.*"))]
+    td = d / "takes"
+    if td.is_dir():
+        old += [(f, PREVIEW_KEEP_S) for f in (*td.glob("*.vocal_*.wav"), *td.glob("*.preview.wav"))]
+    for f, age in old:
+        try:
+            st = f.stat()
+            if f.is_file() and now - st.st_mtime > age:
+                f.unlink()
+                freed += st.st_size
+        except OSError:
+            pass   # 正在用：下次再清
+    return freed
 
 
 # ---------------------------------------------------------------- 錄音評分
@@ -4355,7 +4470,10 @@ def log_error(where: str, err: Exception) -> None:
     """把連線等錯誤寫進 logs/lyrics.log，方便之後查原因。"""
     try:
         (ROOT / "logs").mkdir(exist_ok=True)
-        with open(ROOT / "logs" / "lyrics.log", "a", encoding="utf-8") as f:
+        lp = ROOT / "logs" / "lyrics.log"
+        if lp.exists() and lp.stat().st_size > 2 * 1024 * 1024:   # 超過 2 MB 換新的，只留一份舊的
+            os.replace(lp, lp.with_name("lyrics.log.old"))
+        with open(lp, "a", encoding="utf-8") as f:
             f.write(f"{time.strftime('%Y-%m-%d %H:%M:%S')} {where}: {type(err).__name__}: {err}\n")
     except Exception:
         pass

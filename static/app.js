@@ -1826,7 +1826,7 @@ async function loadAudio() {
         if (req !== S.audioReq) throw Object.assign(new Error("已切換"), { cancelled: true });
         busy.textContent = j.status === "queued"
           ? `準備 ${label}：等待前面 ${j.ahead || 1} 個工作完成…`
-          : `${j.step}（${Math.round(j.progress * 100)}%）　第一次轉換這個 KEY 需要一點時間，之後會存起來`;
+          : `${j.step}（${Math.round(j.progress * 100)}%）　轉換這個 KEY 需要一點時間；設成預設 KEY 就會一直留著`;
       });
     }
     if (req !== S.audioReq) return;
