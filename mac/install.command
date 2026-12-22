@@ -4,7 +4,7 @@ APPDIR="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$APPDIR" || exit 1
 mkdir -p logs
 export LANG=zh_TW.UTF-8 PYTHONUTF8=1 UV_NO_CONFIG=1
-export UV_PYTHON_INSTALL_DIR="$APPDIR/python" UV_CACHE_DIR="$APPDIR/downloads/uv" UV_PYTHON_PREFERENCE=only-managed UV_NO_PROGRESS=
+export UV_PYTHON_INSTALL_DIR="$APPDIR/python" UV_CACHE_DIR="$APPDIR/downloads/uv" UV_PYTHON_PREFERENCE=only-managed
 UV="$APPDIR/mac/uv"; PY="$APPDIR/.venv/bin/python"
 say() { echo "$1"; echo "$1" >> logs/install.log; }
 fail() {
