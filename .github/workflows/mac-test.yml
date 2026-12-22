@@ -9,7 +9,7 @@ jobs:
     runs-on: macos-15
     timeout-minutes: 90
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       - name: Build
         run: |
           python3 -m venv /tmp/b && /tmp/b/bin/pip -q install pillow && /tmp/b/bin/python mac/build.py
@@ -19,8 +19,8 @@ jobs:
       - name: Install
         run: |
           s=$(date +%s)
-          LEIHU_NO_TERMINAL=1 "/tmp/dl/雷虎練唱台.app/Contents/MacOS/launcher" > /tmp/install.txt 2>&1; rc=$?
-          t=$(tr '\r' '\n' < /tmp/install.txt | grep -v 總進度 | tail -45 | sed 's/%/%25/g' | awk '{printf "%s%%0A",$0}' | cut -c1-3500)
+          LEIHU_NO_TERMINAL=1 "/tmp/dl/雷虎練唱台.app/Contents/MacOS/launcher" > /tmp/install.txt 2>&1 && rc=0 || rc=$?
+          t=$(tr '\r' '\n' < /tmp/install.txt | grep -v 總進度 | tail -60 | sed 's/%/%25/g' | awk '{printf "%s%%0A",$0}' | tail -c 3500)
           echo "::notice title=安裝 rc=$rc $(( $(date +%s)-s )) 秒::$t"
           exit $rc
       - name: Run

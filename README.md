@@ -28,6 +28,10 @@
 
 系統需求：Windows 10/11 64 位元、約 8 GB 磁碟空間；建議 NVIDIA 顯示卡（驅動支援 CUDA 12.6 以上）。
 
+### Mac 測試版
+
+Apple 晶片（M1 以後）、macOS 14 以後：下載 `LeihuLiantai-<版本>-Mac-beta.zip`，解壓縮後打開「雷虎練唱台」。第一次開啟會被 macOS 擋下，到「系統設定 → 隱私權與安全性」按「強制打開」即可。詳見使用說明的「Mac 測試版」。建置：`python3 mac/build.py`。
+
 ## 從原始碼建置安裝檔
 
 需要 [NSIS](https://nsis.sourceforge.io/)：

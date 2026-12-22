@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>雷虎練唱台 2.4.2 使用說明</title>
+<title>雷虎練唱台 2.4.4 使用說明</title>
 <link rel="icon" href="/static/icon.ico">
 <style>
 /* 和程式本體同一套色彩：冷色控台底、琥珀色是原唱旋律、藍色是你的聲音 */
@@ -54,7 +54,7 @@ th { color: var(--muted); font-weight: 600; font-size: 13px; }
 <body>
 <div class="wrap">
   <div class="top"><a href="/" id="back">← 回到雷虎練唱台</a></div>
-  <h1>雷虎練唱台 <span class="ver">2.4.2</span></h1>
+  <h1>雷虎練唱台 <span class="ver">2.4.4</span></h1>
 
   <section id="copyright" class="note legal" aria-labelledby="copyright-h">
     <h2 id="copyright-h">版權與使用聲明</h2>
@@ -73,7 +73,7 @@ th { color: var(--muted); font-weight: 600; font-size: 13px; }
   <p class="lede">在自己電腦上練歌的工具：把歌曲拆成主唱、合音、伴奏，畫出主唱旋律，辨識歌詞，讓你調 KEY、放慢速度，邊唱邊看自己的音準。所有處理都在電腦上完成，只有兩個選用功能會連網使用 Claude。</p>
 
   <nav class="toc" aria-label="目錄">
-    <a href="#copyright">版權與使用聲明</a><a href="#req">系統需求</a><a href="#install">安裝</a><a href="#import">匯入歌曲</a><a href="#practice">練唱畫面</a>
+    <a href="#copyright">版權與使用聲明</a><a href="#req">系統需求</a><a href="#install">安裝</a><a href="#mac">Mac 測試版</a><a href="#import">匯入歌曲</a><a href="#practice">練唱畫面</a>
     <a href="#live">直播模式</a><a href="#sheet">旋律譜圖片</a><a href="#record">錄音評分</a><a href="#share">匯出與分享</a><a href="#screenshare">Discord 畫面分享</a><a href="#lyrics">歌詞</a><a href="#claude">Claude 與費用</a><a href="#settings">設定</a>
     <a href="#faq">常見問題</a><a href="#uninstall">解除安裝</a><a href="#changes">版本紀錄</a>
   </nav>
@@ -81,7 +81,7 @@ th { color: var(--muted); font-weight: 600; font-size: 13px; }
   <h2 id="req">系統需求</h2>
   <div class="tw"><table>
     <tr><th>項目</th><th>需求</th></tr>
-    <tr><td>作業系統</td><td>Windows 10 或 11（64 位元）</td></tr>
+    <tr><td>作業系統</td><td>Windows 10 或 11（64 位元）。Mac 測試版：Apple 晶片（M1 以後）、macOS 14 以後，見 <a href="#mac">Mac 測試版</a></td></tr>
     <tr><td>硬碟空間</td><td>有 NVIDIA 顯示卡約 7 GB；沒有約 4 GB。之後每首歌約 50–100 MB</td></tr>
     <tr><td>顯示卡</td><td>選配。有 NVIDIA 顯示卡（驅動程式要支援 CUDA 12.6 以上）時，處理速度會快很多；沒有也能用，只是比較慢</td></tr>
     <tr><td>網路</td><td>安裝時需要（下載約 3–5 GB）。之後可以完全離線，只有線上功能（例如搜尋線上歌詞、Claude）需要連網</td></tr>
@@ -90,7 +90,7 @@ th { color: var(--muted); font-weight: 600; font-size: 13px; }
 
   <h2 id="install">安裝</h2>
   <ol>
-    <li>雙擊 <code>雷虎練唱台2.4.2.exe</code>（從 GitHub 下載的檔名是 <code>LeihuLiantai-2.4.2-Setup.exe</code>）。已經裝過舊版的，直接安裝新版即可，歌曲庫和設定會保留。1.6.7 起，有新版本時畫面上方會出現「有新版 x.y.z，點這裡更新」，按兩次確認後會自動下載、核對檔案並安裝，裝好自動重新開啟（處理中的工作會中斷）。</li>
+    <li>雙擊 <code>雷虎練唱台2.4.4.exe</code>（從 GitHub 下載的檔名是 <code>LeihuLiantai-2.4.4-Setup.exe</code>）。已經裝過舊版的，直接安裝新版即可，歌曲庫和設定會保留。1.6.7 起，有新版本時畫面上方會出現「有新版 x.y.z，點這裡更新」，按兩次確認後會自動下載、核對檔案並安裝，裝好自動重新開啟（處理中的工作會中斷）。</li>
     <li>如果出現藍色的「Windows 已保護您的電腦」，按「其他資訊」，再按「仍要執行」。這是因為安裝程式沒有付費的數位簽章，不是病毒警告。</li>
     <li>選安裝位置（預設即可，不需要系統管理員權限），按「安裝」。</li>
     <li>如果這台電腦裝過雷虎練唱台，會先詢問：
@@ -103,6 +103,22 @@ th { color: var(--muted); font-weight: 600; font-size: 13px; }
     <li>完成後桌面和開始選單會出現「雷虎練唱台」。</li>
   </ol>
   <div class="note">安裝中途斷網、當機或被關掉時，重新執行安裝程式並選「是」即可：已下載的部分會從斷點接著下載（PyTorch 下載完會核對檢查碼），不完整的 Python、套件和模型會被偵測出來並自動重裝。安裝紀錄在安裝資料夾的 <code>logs\install.log</code>。</div>
+
+  <h2 id="mac">Mac 測試版</h2>
+  <p>給 Apple 晶片（M1 以後）、macOS 14 以後的 Mac 試用，不支援 Intel 晶片的 Mac。需要約 8 GB 可用空間，建議先裝好 Google Chrome。</p>
+  <ol>
+    <li>下載 <code>LeihuLiantai-2.4.4-Mac-beta.zip</code>，點兩下解壓縮，把「雷虎練唱台」拖到「應用程式」資料夾。</li>
+    <li>點兩下開啟。macOS 會說無法驗證，先按「完成」，到「系統設定 → 隱私權與安全性」最下面，按「雷虎練唱台」旁邊的「強制打開」。這是因為程式沒有付費的 Apple 簽章，只有第一次要這樣做。</li>
+    <li>會開啟「終端機」自動下載安裝（約 3 GB，10～30 分鐘），裝好會自動開啟練唱台。中斷的話，再打開一次「雷虎練唱台」就會接著裝。</li>
+    <li>畫面會用 Chrome（或 Edge、Brave）的獨立視窗開啟；都沒有裝時用預設瀏覽器，這時可能不能選聲音輸出裝置。第一次用麥克風時按「允許」。關掉視窗約 10 秒後，練唱台會自己結束。</li>
+  </ol>
+  <p>和 Windows 版不同的地方：</p>
+  <ul>
+    <li>沒有全域快捷鍵、直播軟體偵測，也不能在程式裡一鍵更新（新版請重新下載，歌曲庫和設定會保留）</li>
+    <li>預設用標準模式分離人聲。「設定 → 處理品質」可以打開「用高品質模型分離」，比較乾淨但慢很多，還在測試</li>
+    <li>歌曲庫在 <code>~/Library/Application Support/LeihuLiantai</code>（在 Finder 按 <kbd>Command</kbd>+<kbd>Shift</kbd>+<kbd>G</kbd> 貼上可以開啟）。要移除程式，刪掉「雷虎練唱台」和這個資料夾；想保留歌曲，先把裡面的 <code>library</code> 複製出來</li>
+  </ul>
+  <p>遇到問題時，請把上面那個資料夾裡 <code>logs</code> 的檔案傳給製作人。</p>
 
   <h2 id="import">匯入歌曲</h2>
   <p>開啟後的第一個畫面是「歌曲庫」，匯入方式：</p>
@@ -449,6 +465,24 @@ th { color: var(--muted); font-weight: 600; font-size: 13px; }
   <p>Windows 設定 → 應用程式 → 找到「雷虎練唱台」→ 解除安裝。過程中會問你要不要保留歌曲庫；選「否」就只移除程式，歌曲和錄音會留下來。</p>
 
   <h2 id="changes">版本紀錄</h2>
+  <h3>2.4.4</h3>
+  <p><b>開啟更快</b></p>
+  <ul>
+    <li>打開程式時視窗馬上出現，歌曲清單載入更快</li>
+    <li>開啟歌曲時不用再等導引音和音量計算</li>
+  </ul>
+  <p><b>節省硬碟空間</b></p>
+  <ul>
+    <li>移調檔只保留原 KEY 和這首歌預設的 KEY，其他試過的 KEY 閒置一段時間後自動清掉，需要時會重新產生</li>
+    <li>自動清掉處理歌曲、錄音試聽留下的暫存檔；你的錄音不會被動到</li>
+    <li>減少不必要的硬碟讀寫</li>
+  </ul>
+  <p><b>其他</b></p>
+  <ul>
+    <li>歌詞「需檢查」的標準放寬，不會再標出太多其實沒問題的句子</li>
+    <li>修正：指定為合音的段落（例如男聲 RAP）可能被自動檢查搬回主唱</li>
+    <li>新增 Mac 測試版（Apple 晶片），見 <a href="#mac">Mac 測試版</a></li>
+  </ul>
   <h3>2.4.3</h3>
   <p><b>歌詞對齊大幅變準</b></p>
   <ul>
