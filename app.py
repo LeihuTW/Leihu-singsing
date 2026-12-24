@@ -661,10 +661,13 @@ def job_top(jid):
 _LOUD_BUSY: set = set()
 
 
-def _refresh_loudness(sid: str) -> None:
+def _refresh_loudness(sid: str) -> bool:
+    """分軌改寫過、響度還是舊的：在背景重算。回傳是不是正在重算。"""
     d = P.song_dir(sid)
-    if sid in _LOUD_BUSY or P.read_meta(d).get("combo_lufs_sig") == P._stems_sig(d):
-        return
+    if sid in _LOUD_BUSY:
+        return True
+    if P.read_meta(d).get("combo_lufs_sig") == P._stems_sig(d):
+        return False
     _LOUD_BUSY.add(sid)
 
     def run():
@@ -673,6 +676,14 @@ def _refresh_loudness(sid: str) -> None:
         finally:
             _LOUD_BUSY.discard(sid)
     threading.Thread(target=run, daemon=True, name="loudness-refresh").start()
+    return True
+
+
+@app.get("/api/songs/<sid>/loudness")
+def song_loudness(sid):
+    """開歌時響度正在重算（loudness_stale）：畫面用這個問算好了沒，好了就換成新的音量。"""
+    d = P.song_dir(sid)
+    return jsonify(busy=sid in _LOUD_BUSY, combo_lufs=P.read_meta(d).get("combo_lufs"))
 
 
 @app.get("/api/songs/<sid>")
@@ -692,7 +703,7 @@ def song(sid):
         if not meta.get("combo_lufs"):
             meta = P.measure_stem_loudness(d)   # 各音軌組合的響度（只算一次）
         else:
-            _refresh_loudness(sid)   # 分軌後來變過：先用原本的數字開歌，在背景重算，不讓使用者等
+            meta["loudness_stale"] = _refresh_loudness(sid)   # 分軌後來變過：先用原本的數字開歌，在背景重算，不讓使用者等
     meta["norm_gain_db"] = P.norm_gain_db(meta)
     meta["norm_target"] = P.TARGET_LUFS
     meta["norm_range"] = [P.NORM_MIN_DB, P.NORM_MAX_DB]
@@ -2546,23 +2557,34 @@ def live_light_upgrade() -> None:
 
 
 def loudness_backfill() -> None:
-    """舊歌曲在背景補量各音軌組合的響度（每首約 2～3 秒）。
-    有處理工作在跑時先暫停，不和分軌、辨識搶資源；沒補到的歌第一次開啟時會當場量。"""
+    """在背景補量各音軌組合的響度（每首約 2～3 秒）：還沒量過的，還有
+    2.4.5：量過之後分軌又改寫過的（主唱搬回、精細處理…），不然播放時照舊的數字調音量，會比別首大聲或小聲。
+    平常只看檔案時間，很快；直播中、有處理工作在跑時暫停。"""
     time.sleep(60)
-    try:
-        dirs = [d for d in P.LIB.iterdir() if d.is_dir() and (d / "meta.json").exists()]
-    except OSError:
-        return
-    for d in dirs:
-        while any(j["status"] == "running" for j in jobs.active() + vjobs.active()):
-            time.sleep(30)
+    while True:
         try:
-            meta = P.read_meta(d)
-            if meta.get("steps", {}).get("separate") and not meta.get("combo_lufs"):
-                P.measure_stem_loudness(d)
-                time.sleep(1)
-        except Exception as e:
-            P.log_error("loudness_backfill", e)
+            dirs = [d for d in P.LIB.iterdir() if d.is_dir() and (d / "meta.json").exists()]
+        except OSError:
+            dirs = []
+        n = 0
+        for d in dirs:
+            try:
+                meta = P.read_meta(d)
+                if not meta.get("steps", {}).get("separate") or not P._stems_sig(d) \
+                        or (meta.get("combo_lufs") and meta.get("combo_lufs_sig") == P._stems_sig(d)):
+                    continue
+                while P.live_status()["hold"] or P.STORAGE.get("moving") \
+                        or any(j["status"] == "running" for j in jobs.active() + vjobs.active()):
+                    time.sleep(15)
+                if d.name not in _LOUD_BUSY:
+                    P.measure_stem_loudness(d)
+                    n += 1
+                    time.sleep(1)
+            except Exception as e:
+                P.log_error("loudness_backfill", e)
+        if n:
+            print(f"[loudness] 重新量了 {n} 首歌的音量", flush=True)
+        time.sleep(600)
 
 
 # GitHub 上有比較新的版本時，latest 是新版的版本號。can_install＝可以在程式裡一鍵更新；

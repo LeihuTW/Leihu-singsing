@@ -1387,7 +1387,7 @@ def measure_loudness(d: Path) -> dict:
         return meta
 
 
-NORM_MIN_DB, NORM_MAX_DB = -15.0, 12.0
+NORM_MIN_DB, NORM_MAX_DB = -15.0, 24.0   # 2.4.5：上限 12 → 24；早期專輯音量很小（〈天黑黑〉-38 LUFS），12 dB 補不滿
 
 
 def _stems_sig(d: Path) -> str:
@@ -1428,7 +1428,7 @@ def measure_stem_loudness(d: Path) -> dict:
 
 
 def norm_gain_db(meta: dict, gains: dict | None = None) -> float:
-    """播放時要加減幾 dB 才會到目標響度。小聲的歌最多加 12 dB（超過的部分由播放端的限幅器處理）。
+    """播放時要加減幾 dB 才會到目標響度。小聲的歌最多加 24 dB（超過的部分由播放端的限幅器處理）。
     gains 是各音軌的音量：有組合響度時，用開著的音軌（音量 ≥ 0.5）那一種組合的響度計算，
     所以卡拉OK（關掉原唱）時伴奏也會調到一致的大小；拉桿的細部調整仍然照你設的比例。"""
     combo = meta.get("combo_lufs") or {}

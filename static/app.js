@@ -1755,6 +1755,7 @@ async function openSong(id) {
   pause();
   S.bufs = {}; S.dur = 0;   // 上一首的音訊先清掉：新的這首還沒載好（或載入失敗）時按播放，不會播到上一首
   S.song = song; titles[id] = song.title; syncFlagBtns();
+  if (song.loudness_stale) waitLoudness(id);
   { const e = LIB.songs.find(x => x.id === id);
     if (e && e.lyrics_recheck && !LIVE.on) toast("這首重新分離後，歌詞和歌聲對不太上，建議重新匯入歌詞（搜尋線上歌詞或重新貼上）", 6000); }
   if (window.LIVE) { LIVE.played = 0; LIVE.logged = null; }
@@ -1955,10 +1956,23 @@ function songNormDb() {
   const key = ["lead", "back", "inst"].map(k => ((S.vol[k] ?? 1) >= 0.5 && !(k === "lead" && S.leadPrivate) ? "1" : "0")).join("");
   const lufs = (m.combo_lufs || {})[key];
   if (lufs == null || m.norm_target == null) return m.norm_gain_db || 0;
-  const [lo, hi] = m.norm_range || [-15, 12];
+  const [lo, hi] = m.norm_range || [-15, 24];
   return Math.min(hi, Math.max(lo, m.norm_target - lufs));
 }
 function normGain() { return S.normVol && S.song ? songNormDb() : 0; }
+/* 2.4.5：這首的分軌改過、響度正在重算：算好就換成新的音量（通常在按播放前就好了） */
+async function waitLoudness(id) {
+  for (let i = 0; i < 30; i++) {
+    await new Promise(r => setTimeout(r, 700));
+    if (!S.song || S.song.id !== id) return;
+    try {
+      const r = await api(`/api/songs/${id}/loudness`);
+      if (r.busy) continue;
+      if (S.song && S.song.id === id && r.combo_lufs) { S.song.combo_lufs = r.combo_lufs; syncNormUi(); }
+    } catch {}
+    return;
+  }
+}
 function syncNormUi() {
   $("#norm-vol").checked = S.normVol;
   const db = songNormDb();
