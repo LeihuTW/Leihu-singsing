@@ -1944,12 +1944,81 @@ def _back_ranges(d: Path) -> list[tuple[float, float]]:
     return out
 
 
+BLOCK_FIX_V = 1   # 沒有歌詞可以參考的歌，用聲音判斷主唱在不在合音軌（2.4.5）。改了判斷方式就加一
+
+
+def _no_lyric_ref(meta: dict) -> bool:
+    """沒有歌詞、或歌詞是自動辨識的（只聽主唱軌，主唱被分走的段落本來就辨識不到）：歌詞時間不能當依據。"""
+    return meta.get("lyrics_source") in (None, "whisper")
+
+
+def _sung_blocks(lead_m: np.ndarray, back_m: np.ndarray, sr: int, skip=()) -> list[tuple[float, float]]:
+    """2.4.5：不靠歌詞，找出「真正的主唱整段在合音軌」的地方。分離模型偶爾會把主唱的副歌、甚至整首歌當成合音
+    （〈思念是一種病〉的副歌、整首〈斑馬斑馬〉）。條件：主唱連續 5 秒以上沒聲音，合音
+    （1）和主唱平常唱歌一樣大聲，而且（2）一直在換咬字（唱歌詞）。
+    間奏的和聲、哼唱通常比較小聲，或拉長音「喔～啊～」、咬字變化小，不會被選到。"""
+    H = sr // 10
+    n = min(len(lead_m), len(back_m)) // H
+    if n < 50:
+        return []
+    rms = lambda x: np.sqrt(np.mean(x[:n * H].reshape(n, H) ** 2, axis=1))
+    lr, br = rms(lead_m), rms(back_m)
+    k = np.ones(15) / 15
+    ls, bs = (np.sqrt(np.convolve(v ** 2, k, "same")) for v in (lr, br))
+    ref = float(np.percentile(np.maximum(ls, bs), 95))
+    if ref <= 1e-5:
+        return []
+    cand = (bs > 0.12 * ref) & (ls < 0.1 * bs)
+    for a, b in skip:
+        cand[max(0, int(a * 10)):int(b * 10) + 1] = False
+    act = lr > 0.1 * ref
+    level = float(np.sqrt(np.mean(lr[act] ** 2))) if act.sum() >= 100 else 0.0   # 主唱平常多大聲；幾乎沒有主唱＝0
+    import librosa
+    hop, blocks, i = 320, [], 0
+    while i < n:
+        if not cand[i]:
+            i += 1
+            continue
+        j = i
+        while j < n and cand[j]:
+            j += 1
+        if j - i >= 50:
+            y = back_m[i * H:j * H]
+            if sr != PITCH_SR:
+                y = librosa.resample(np.asarray(y, dtype=np.float32), orig_sr=sr, target_sr=PITCH_SR)
+            mf = librosa.feature.mfcc(y=y, sr=PITCH_SR, n_mfcc=13, hop_length=hop)[1:]
+            e = librosa.feature.rms(y=y, hop_length=hop)[0][:mf.shape[1]]
+            v = (e > 0.2 * np.percentile(e, 95))[4:]
+            move = float(np.abs(mf[:, 4:] - mf[:, :-4]).mean(axis=0)[v].mean()) if v.any() else 0.0
+            loud = float(np.sqrt(np.mean(br[i:j] ** 2))) >= 0.85 * level
+            blocks.append((i, j, loud and move >= 9.8))
+        i = j
+    hit = [(a, b) for a, b, ok in blocks if ok]
+    if not hit:
+        return []
+    if not level:   # 整首幾乎沒有主唱：多數段落在唱歌詞才算（只剩和聲的伴奏版不算），是的話整首都搬
+        return [(0.0, n / 10)] if len(hit) >= 3 and len(hit) > 0.6 * len(blocks) else []
+    return [(max(0.0, a / 10 - 0.3), b / 10 + 0.3) for a, b in hit]
+
+
 def lead_gap_check(d: Path, lead_m: np.ndarray, back_m: np.ndarray, sr: int):
     """_lead_gap_gain，但避開使用者指定為合音的段落：那幾段主唱本來就該沒聲音，不能當成「主唱被分到合音」搬回去
     （〈醉清風〉的男聲 RAP 就這樣被搬回主唱過）。"""
     rs = _back_ranges(d)
     spans = [(a, b) for a, b in _lyric_spans(d) if not any(a < z and b > st for st, z in rs)]
     g, sec, stats = _lead_gap_gain(lead_m, back_m, sr, spans)
+    if _no_lyric_ref(read_meta(d)):
+        blocks = _sung_blocks(lead_m, back_m, sr, rs)
+        if blocks:
+            g = np.zeros(len(lead_m), dtype=np.float32) if g is None else g
+            f = max(1, int(0.15 * sr))
+            for a, b in blocks:
+                i, j = int(a * sr), min(len(g), int(b * sr))
+                w = np.ones(j - i, dtype=np.float32)
+                r = np.linspace(0, 1, min(f, len(w) // 2), dtype=np.float32)
+                w[:len(r)], w[len(w) - len(r):] = r, r[::-1]
+                g[i:j] = np.maximum(g[i:j], w)
+            sec = float((g > 0.5).sum()) / sr
     if g is not None and rs:
         for a, b in rs:
             g[max(0, int(a * sr)):max(0, int(b * sr))] = 0.0
@@ -2084,63 +2153,20 @@ def fix_lead_gaps(d: Path) -> float:
         save_stem(d, "back", back * (1 - g))
         print(f"[separate] 主唱有 {sec:.0f} 秒（{stats['moved_lines']} 句歌詞）被分到合音，已搬回主唱", flush=True)
     _split_note(d, stats)
-    update_meta(d, lead_fix=LEAD_FIX_V, lead_fix_sec=round(sec, 1), lead_fix_lrc=_lrc_stamp(d))
-    return sec
-
-
-def undo_misplaced_lead(d: Path) -> float:
-    """2.3.6：以前（主唱補回第 2 版）會把沒有歌詞的間奏、前奏、尾奏整段搬到主唱，
-    關掉主唱時那段就跟著不見。被搬過的地方合音軌會是完全無聲，找出這些地方裡不在歌詞句子內的，
-    把聲音從主唱搬回合音。回傳搬回幾秒。"""
-    lp, bp = stem_path(d, "lead"), stem_path(d, "back")
-    if not lp.exists() or not bp.exists():
-        return 0.0
-    lead, back = read_audio(lp), read_audio(bp)
-    n = min(lead.shape[-1], back.shape[-1])
-    lead, back = lead[..., :n], back[..., :n]
-    H = SR // 10
-    F = n // H
-    if F < 50:
-        return 0.0
-    bmax = np.abs(back[..., :F * H]).reshape(-1, F, H).max(axis=(0, 2)) if back.ndim == 2 \
-        else np.abs(back[:F * H]).reshape(F, H).max(axis=1)
-    lm = lead.mean(axis=0) if lead.ndim == 2 else lead
-    lr = np.sqrt(np.mean(lm[:F * H].reshape(F, H) ** 2, axis=1))
-    ref = float(np.percentile(lr, 95)) or 1e-4
-    moved = (bmax < 1e-6) & (lr > max(1e-4, 0.03 * ref))
-    undo = moved & ~_span_mask(_lyric_spans(d), F, pad=0.5)
-    blk = np.zeros(F, dtype=np.float32)
-    i = 0
-    while i < F:
-        if not undo[i]:
-            i += 1
-            continue
-        j = i
-        while j < F and undo[j]:
-            j += 1
-        if j - i >= 5:   # 0.5 秒以上才算
-            blk[max(0, i - 3):min(F, j + 3)] = 1.0   # 連當初 0.3 秒的淡入淡出一起搬回
-        i = j
-    sec = float((blk > 0).sum()) / 10
-    if sec < 1.0:
-        return 0.0
-    fade = np.convolve(blk, np.ones(3) / 3, "same")
-    g = np.interp(np.arange(n), np.arange(F) * H + H / 2, fade).astype(np.float32)
-    save_stem(d, "back", back + lead * g)
-    save_stem(d, "lead", lead * (1 - g))
-    print(f"[separate] {d.name}：{sec:.0f} 秒沒有歌詞的段落之前被搬到主唱，已搬回合音", flush=True)
+    update_meta(d, lead_fix=LEAD_FIX_V, lead_fix_sec=round(sec, 1), lead_fix_lrc=_lrc_stamp(d), block_fix=BLOCK_FIX_V)
     return sec
 
 
 def lead_fix_job(song_id: str, after=None):
-    """舊歌：主唱被分到合音的段落搬回主唱，再重新分析旋律（不用重新分離）。
-    2.3.6：先把以前誤搬到主唱的間奏、尾奏搬回合音，再用新的判斷檢查一次。"""
+    """舊歌：主唱被分到合音的段落搬回主唱，再重新分析旋律（不用重新分離）。"""
     def run(report):
         d = song_dir(song_id)
         report("檢查主唱有沒有被分到合音", 0.05)
-        undone = undo_misplaced_lead(d)
-        if fix_lead_gaps(d) > 0 or undone > 0 or read_meta(d).get("group_auto_pending"):
+        if fix_lead_gaps(d) > 0 or read_meta(d).get("group_auto_pending"):
+            for old in [*d.glob("v_*"), *d.glob("v2_*")]:
+                shutil.rmtree(old, ignore_errors=True)   # 移調、變速的舊版本要重做
             step_pitch(d, load_config(), report)
+            measure_stem_loudness(d)   # 主唱和合音變了，卡拉OK 的音量也要重算
             if after:
                 after(song_id)
     return run
@@ -2161,7 +2187,7 @@ def lead_fix_needed(meta: dict) -> bool:
     stp = meta.get("steps") or {}
     if not (stp.get("separate") and meta.get("separation") == "uvr" and meta.get("id")):
         return False
-    if meta.get("lead_fix") != LEAD_FIX_V:
+    if meta.get("lead_fix") != LEAD_FIX_V or (_no_lyric_ref(meta) and meta.get("block_fix") != BLOCK_FIX_V):
         return True
     return meta.get("lead_fix_lrc", 0.0) != _lrc_stamp(song_dir(meta["id"]))
 
@@ -4340,7 +4366,7 @@ def process_song(song_id: str, steps: list[str], cfg_override: dict | None = Non
                 with _META_LOCK:   # 讀出到寫回之間不讓別的執行緒改這首歌的資料
                     meta = read_meta(d)
                     meta["notes"] = [x for x in meta.get("notes", []) if "歌詞" not in x] + [
-                        "已停止辨識歌詞。可以在練唱畫面貼上或搜尋歌詞，或用練唱畫面歌詞面板的「重新辨識歌詞」再試一次。"]
+                        "已停止辨識歌詞。可以在練唱畫面搜尋歌詞，或貼上歌詞後按「本機對齊」。"]
                     write_meta(d, meta)
                 raise
             except Exception as e:
@@ -4416,7 +4442,7 @@ def search_lyrics_later(d: Path, cfg: dict, apply_first: bool = False) -> None:
         except Exception as e:
             traceback.print_exc()   # 沒有網路或網站不通時，維持辨識結果
             if apply_first and d.exists():
-                _lyrics_note(d, f"線上歌詞搜尋失敗（{e}）。可以在練唱畫面按「搜尋線上歌詞」再試一次，或用練唱畫面歌詞面板的「重新辨識歌詞」自動辨識。")
+                _lyrics_note(d, f"線上歌詞搜尋失敗（{e}）。可以在練唱畫面按「搜尋線上歌詞」再試一次，或貼上歌詞後按「本機對齊」。")
     _LYRICS_POOL.submit(run)
 
 
@@ -4998,7 +5024,7 @@ def find_and_store_candidates(d: Path, cfg: dict, check=None, apply_first: bool 
         return
     if not likely:
         _lyrics_note(d, "沒有找到相符的線上歌詞。" + ("可以在練唱畫面的「搜尋線上歌詞」看看其他候選、" if cands else "可以在練唱畫面")
-                     + "貼上歌詞，或用練唱畫面歌詞面板的「重新辨識歌詞」自動辨識。")
+                     + "貼上歌詞後按「本機對齊」。")
         return
     c = likely[0]
     _, how = apply_candidate(d, c)
@@ -5141,7 +5167,7 @@ def align_by_voice(lines: list[str], d: Path, bonus: float = 0.6) -> list[dict]:
     """只有文字的歌詞：依每句的字數，找出最符合「有唱歌的時間長度」的分句位置（動態規劃）。
 
     候選的句子開頭是主唱開口的位置（段落開頭、音符開頭）；每句預期唱的時間和字數成正比。
-    和語言無關，但只是估計，通常還需要用「對準目前位置」和逐句調整微調。"""
+    和語言無關，但只是估計，通常還需要用「本機對齊」或「調整歌詞」微調。"""
     try:
         pj = json.loads((d / "pitch.json").read_text("utf-8"))
     except Exception:
@@ -5758,7 +5784,7 @@ def import_lyrics(d: Path, text: str, cfg: dict, filename: str = "") -> tuple[st
             how = "歌詞檔沒有時間，已依辨識結果自動對上每一句"
         elif (d / "pitch.json").exists():
             lrc = to_lrc(align_by_voice(lines, d))
-            how = "歌詞檔沒有時間，已依主唱有聲音的段落分配每一句，可以用「對準目前位置」和逐句調整微調"
+            how = "歌詞檔沒有時間，已依主唱有聲音的段落分配每一句，可以用「本機對齊」或「調整歌詞」微調"
         else:
             lrc = to_lrc(align_to_recognized(lines, d))
             how = "歌詞檔沒有時間，暫時每句間隔 3.5 秒，可以用「跟拍打點」或 Claude 對齊調整"
@@ -5801,7 +5827,7 @@ def apply_candidate(d: Path, cand: dict) -> tuple[str, str]:
             how = "依辨識結果的時間自動對齊"
         else:
             lines = align_by_voice(plain_lines, d)
-            how = "依主唱有聲音的段落分配時間（建議用「對準目前位置」和逐句調整微調）"
+            how = "依主唱有聲音的段落分配時間（建議用「本機對齊」或「調整歌詞」微調）"
     lrc = to_lrc(lines)
     atomic_write_text(d / "lyrics.lrc", lrc)
     atomic_write_text(d / "lyrics_online.lrc", lrc)   # 線上歌詞另外保存，和辨識結果互不影響

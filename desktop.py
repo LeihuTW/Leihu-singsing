@@ -131,34 +131,6 @@ class Api:
 
     def __init__(self, base: str):
         self._base = base
-        self._timing = None
-
-    def open_timing(self, owner: str) -> bool:
-        """1.6.5：逐句調整的獨立視窗，用練唱台自己的視窗開（不經過 Edge，不會帶出瀏覽器的擴充功能或還原舊視窗）。"""
-        import re
-        import webview
-        if not re.fullmatch(r"[a-z0-9]{4,20}", str(owner)):
-            return False
-        url = f"{self._base}/timing?owner={owner}"
-        w = self._timing
-        if w is not None:
-            try:
-                w.load_url(url)
-                w.restore()
-                w.show()
-                return True
-            except Exception:
-                self._timing = None
-        w = webview.create_window("逐句調整 · 雷虎練唱台", url, width=560, height=860, min_size=(320, 360),
-                                  background_color="#0E1318", text_select=True)
-        set_window_icon("逐句調整 · 雷虎練唱台")
-
-        def closed():
-            if self._timing is w:
-                self._timing = None
-        w.events.closed += closed
-        self._timing = w
-        return True
 
     def pick_folder(self, start: str = "") -> str:
         """2.3.0：搬移歌曲庫時選資料夾（網頁本身打不開資料夾選擇視窗）。取消時回傳空字串。"""
