@@ -233,8 +233,16 @@ def t_mms(P, progress, song_dir: str, lines: list, skip: list, hints=None, cpu: 
         notes = [(float(a), float(b), float(m)) for a, b, m in pj.get("notes", [])]
     except Exception:
         pass
-    return M.align(d, lines, P.MODELS, notes, skip=skip, progress=progress,
-                   device="cpu" if cpu else None, hints=hints)
+    import faulthandler
+    try:   # 平常 5～40 秒；卡住時把停在哪一行寫進 app.log，才查得到原因
+        faulthandler.dump_traceback_later(45, repeat=True, file=sys.stdout)
+    except Exception:
+        pass
+    try:
+        return M.align(d, lines, P.MODELS, notes, skip=skip, progress=progress,
+                       device="cpu" if cpu else None, hints=hints)
+    finally:
+        faulthandler.cancel_dump_traceback_later()
 
 
 TASKS = {"probe": t_probe, "separate": t_separate, "pitch": t_pitch, "whisper": t_whisper, "mms": t_mms}

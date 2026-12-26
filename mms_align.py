@@ -508,7 +508,7 @@ def refine(units: list[dict], d: Path, notes: list, hints=None, off: float = 0.0
     for group in same.values():
         longest = max(w for w, _ in group)
         for w, us in group:
-            if longest > 1.0 and w < 0.5 * longest:
+            if longest > 1.0 and w < 0.5 * longest and (len(us) - 1) / max(w, 0.05) > 5.5:   # 每秒超過 5.5 個字才算擠
                 us[0]["reasons"].append("這版可能沒唱這句")
                 us[0]["conf"] = min(us[0]["conf"], 0.4)
     if not hints or agree < 0.7:
