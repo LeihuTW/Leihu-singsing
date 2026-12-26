@@ -32,7 +32,7 @@ LOW = 0.6   # 把握度低於這個值的字所在的句子標成「需檢查」
 # 唱歌時聲學比對分數本來就偏低，單獨一個「分數很低」或「長音＋轉音」不再單獨標；兩個以上的原因疊在一起才標。
 PENALTY = {"查不到讀音": 0.5, "聲學比對分數很低": 0.35, "聲學比對分數很低1": 0.2, "聲學比對分數偏低": 0.1,
            "長音": 0.2, "轉音": 0.15, "合音重疊": 0.25, "主唱聲音很小": 0.45, "這裡幾乎沒有人聲": 0.45, "和前一字擠在一起": 0.5,
-           "和線上歌詞的時間差很多": 0.6}
+           "和線上歌詞的時間差很多": 0.6, "這版可能沒唱這句": 0.6}
 CHECK_V = 2
 
 
@@ -222,6 +222,11 @@ def emissions(y: np.ndarray, models: Path, device: str, chunk_s: float = 20.0, c
     return out, n / SR / total
 
 
+def silent_level(v: np.ndarray) -> float:
+    """人聲低於多少算「沒有人在唱」。錄音本來就小聲的歌（〈怎樣〉的主歌）要跟著降低，不能用固定值。"""
+    return min(0.004, 0.05 * float(np.percentile(v, 95))) if len(v) else 0.0
+
+
 def quiet_penalty(em: np.ndarray, frame_s: float, d: Path, cost: float = 5.0) -> np.ndarray:
     """完全沒有人聲的地方（間奏、曲末）扣掉字母的分數，避免把歌詞放進沒聲音的地方。空白和 * 不扣。"""
     tr = [v for v in (_rms(d, "lead"), _rms(d, "back")) if v is not None]
@@ -231,7 +236,7 @@ def quiet_penalty(em: np.ndarray, frame_s: float, d: Path, cost: float = 5.0) ->
     v = np.convolve(np.sqrt(sum(x[:n] ** 2 for x in tr)), np.ones(30) / 30, "same")
     idx = np.minimum((np.arange(len(em)) * frame_s * 100).astype(int), n - 1)
     em = em.copy()
-    em[v[idx] < 0.004, 1:em.shape[1] - 1] -= cost
+    em[v[idx] < silent_level(v), 1:em.shape[1] - 1] -= cost
     return em
 
 
@@ -450,6 +455,7 @@ def refine(units: list[dict], d: Path, notes: list, hints=None, off: float = 0.0
     if lead is not None and back is not None:
         n = min(len(lead), len(back))
         voice = np.sqrt(lead[:n] ** 2 + back[:n] ** 2)
+    quiet = silent_level(voice) if voice is not None else 0.0
     for i, u in enumerate(units):
         nxt = units[i + 1] if i + 1 < len(units) else None
         if nxt is not None and nxt["line"] == u["line"]:
@@ -485,16 +491,30 @@ def refine(units: list[dict], d: Path, notes: list, hints=None, off: float = 0.0
             be = float(back[k0:k1].mean()) if k1 <= len(back) and k1 > k0 else 0.0
             if be > 0.6 * le and be > 0.01:
                 rs.append("合音重疊"); score -= P_["合音重疊"]
-            if max(le, be) < 0.004:
+            if max(le, be) < quiet:
                 rs.append("這裡幾乎沒有人聲"); score -= P_["這裡幾乎沒有人聲"]
         if i and units[i - 1]["line"] == u["line"] and u["start"] - units[i - 1]["start"] < 0.07:
             rs.append("和前一字擠在一起"); score -= P_["和前一字擠在一起"]
         u["conf"] = round(max(0.0, min(1.0, score)), 2)
         u["reasons"] = rs
+    # 同一句歌詞在別處唱得好好的，這裡卻擠成不到一半的時間：歌詞多寫了一段，這版沒唱
+    by: dict = {}
+    for u in units:
+        by.setdefault(u["line"], []).append(u)
+    same: dict = {}
+    for li, us in by.items():
+        if len(us) >= 4:
+            same.setdefault("".join(u["text"] for u in us), []).append((us[-1]["start"] - us[0]["start"], us))
+    for group in same.values():
+        longest = max(w for w, _ in group)
+        for w, us in group:
+            if longest > 1.0 and w < 0.5 * longest:
+                us[0]["reasons"].append("這版可能沒唱這句")
+                us[0]["conf"] = min(us[0]["conf"], 0.4)
     if not hints or agree < 0.7:
         return
     # 有同版本的線上歌詞可以對照：句子開頭對得上就不用因為「長音、分數低」再請使用者檢查；差很多的才標
-    st, sure = _line_stat(units), {"和前一字擠在一起", "查不到讀音", "這裡幾乎沒有人聲"}
+    st, sure = _line_stat(units), {"這版可能沒唱這句", "和前一字擠在一起", "查不到讀音", "這裡幾乎沒有人聲"}
     seen = set()
     for u in units:
         h = hints.get(u["line"])
@@ -533,6 +553,8 @@ def align(d: Path, lines: list[str], models: Path, notes: list, skip=(), progres
     em = quiet_penalty(em, frame_s, d)
     skip = set(skip) | {i for i, l in enumerate(lines) if is_credit(l)}
     hints = {int(k): float(v) for k, v in (hints or {}).items() if int(k) not in skip}
+    if hints:   # 線上歌詞比這個音檔長（版本比較短、結尾剪掉）：超出音檔的時間不能用
+        hints = {k: v for k, v in hints.items() if v < len(y) / SR - 1.0}
     units, off, agree = align_with_hints(lambda w: force_align(em, frame_s, lines, models, device, skip=skip, windows=w),
                                          hints, len(y) / SR)
     refine(units, d, notes, hints, off, agree)
