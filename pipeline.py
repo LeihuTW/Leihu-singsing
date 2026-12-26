@@ -5616,6 +5616,25 @@ def ensure_words(d: Path, cfg: dict, report) -> None:
 CHECK_FILE = "lyrics_check.json"   # 強制對齊後「需檢查」的句子（逐字微調視窗用）
 
 
+def align_hints(d: Path, lines: list[str]) -> dict[int, float]:
+    """2.4.5：線上歌詞（或匯入的歌詞檔）裡同一句的時間，給強制對齊當參考。{第幾句: 秒}
+    只用原始的線上歌詞；對齊過、手動改過的 lyrics.lrc 不用（可能就是要重對的那份）。"""
+    import difflib
+    f = d / "lyrics_online.lrc"
+    if not f.exists() and read_meta(d).get("lyrics_source") == "import":
+        f = d / "lyrics.lrc"
+    if not f.exists():
+        return {}
+    ref = [(l["t"], _norm(l["text"])) for l in parse_lrc(f.read_text("utf-8")) if l.get("t") is not None]
+    ref = [x for x in ref if x[1]]
+    mine = [_norm(t) or f"\0{i}" for i, t in enumerate(lines)]
+    out = {}
+    for m in difflib.SequenceMatcher(None, mine, [k for _, k in ref], autojunk=False).get_matching_blocks():
+        for k in range(m.size):
+            out[m.a + k] = float(ref[m.b + k][0])
+    return out
+
+
 def mms_align_lines(d: Path, lines: list[str], skip=(), report=None) -> tuple[list[dict], list[dict]]:
     """2.5.0 強制對齊（MMS）：歌詞已知，直接找每個字的發音落在哪裡，不先聽寫。
     回傳 (每句 {t, text, chars}, 需檢查的句子 [{line, reasons, low:[字的位置]}])。
@@ -5624,9 +5643,8 @@ def mms_align_lines(d: Path, lines: list[str], skip=(), report=None) -> tuple[li
     import mms_align as M
     if not M.can_align(lines):
         raise UserError("日文歌詞先用舊的對齊方式")
-    meta = read_meta(d)
     cpu = bool(live_status()["hold"])   # 直播中不搶顯示卡
-    units = G.call("mms", str(d), list(lines), list(skip), meta.get("back_ranges") or None, cpu,
+    units = G.call("mms", str(d), list(lines), list(skip), align_hints(d, lines), cpu,
                    progress=report, cpu=cpu)
     by = {}
     for u in units:

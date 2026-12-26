@@ -1525,8 +1525,12 @@ def set_back_ranges(sid):
 @app.post("/api/songs/<sid>/align/local")
 def local_align(sid):
     """2.4.2：本機對齊（不用 Claude、不花錢）。舊歌第一次要重新聽一次取得逐字時間，所以排進處理佇列。"""
-    lines = _ref_lines(request.get_json(force=True))
-    P.song_dir(sid)
+    body = request.get_json(force=True)
+    lines = _ref_lines(body)
+    d = P.song_dir(sid)
+    if body.get("dry"):   # 只算不存：檢查對齊品質用
+        out, check = P.mms_align_lines(d, lines)
+        return jsonify(lines=out, check=check, hints=P.align_hints(d, lines))
     jid = jobs.submit("process", sid, P.local_align_job(sid, lines), label="align")
     return jsonify(job=jid)
 
