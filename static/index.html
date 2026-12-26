@@ -271,6 +271,7 @@
         <h2>歌詞</h2>
         <div class="align-box">
           <label for="ref-lyrics"><b>貼上正確歌詞，自動對齊時間</b><span class="hint">每行一句，照演唱順序；會自動帶入目前的歌詞</span></label>
+          <div id="align-done" class="align-done" hidden><b>✓ <span id="align-done-text"></span></b><span id="align-done-hint" class="hint"></span></div>
           <textarea id="ref-lyrics" placeholder="每行一句，照演唱順序貼上"></textarea>
           <div class="row">
             <button id="align-local" class="primary" title="建議先用這個：強制對齊直接找出每個字的發音在歌聲的哪裡，一首約 10～30 秒，不花 API 費用。第一次會下載對齊模型（約 1.2 GB）">本機對齊（免費）</button>

@@ -5678,7 +5678,8 @@ def local_align_job(song_id: str, lines: list[str]):
             atomic_write_text(d / "lyrics.lrc", lines_to_lrc(out))
             save_check(d, check, lines)
             steps = dict(read_meta(d).get("steps") or {}, lyrics=True)
-            update_meta(d, steps=steps, lyrics_source="aligned", align_method="mms", align_check=len(check))
+            update_meta(d, steps=steps, lyrics_source="aligned", align_method="mms", align_check=len(check),
+                        aligned_at=time.time())
             print(f"[lyrics] {d.name}：強制對齊完成，{len(check)} 句需檢查", flush=True)
             report("對齊完成" + (f"（{len(check)} 句建議檢查）" if check else ""), 1.0)
             return
@@ -5696,7 +5697,8 @@ def local_align_job(song_id: str, lines: list[str]):
         atomic_write_text(d / "lyrics.lrc", lines_to_lrc(out))
         (d / CHECK_FILE).unlink(missing_ok=True)
         steps = dict(read_meta(d).get("steps") or {}, lyrics=True)
-        update_meta(d, steps=steps, lyrics_source="aligned", align_ratio=round(ratio, 2), align_method="words")
+        update_meta(d, steps=steps, lyrics_source="aligned", align_ratio=round(ratio, 2), align_method="words",
+                    aligned_at=time.time())
         print(f"[lyrics] {d.name}：本機逐字對齊完成，對到 {ratio:.0%} 的字", flush=True)
         report(f"對齊完成（對到 {ratio:.0%} 的字）", 1.0)
     return run

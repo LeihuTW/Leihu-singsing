@@ -2386,18 +2386,23 @@ function setLines(text) {
   requestFuri();
 }
 /* 把畫面上的歌詞（含逐字時間）寫回文字框；沒有時間的句子保留在最後 */
-function commitLines(save) {
+function commitLines(save, aligned) {
   const untimed = parseLrc($("#lrc").value).filter(l => l.t == null);
   S.lines.sort((a, b) => a.t - b.t);
   $("#lrc").value = toLrc(S.lines.concat(untimed));
   syncFirstLine(); S.dirty = true;
-  if (save) saveLyricsSoon();
+  if (save) saveLyricsSoon(aligned);
 }
 let saveTimer = null;
-function saveLyricsSoon() {
+function saveLyricsSoon(aligned) {
   clearTimeout(saveTimer);
+  const id = S.song.id, lrc = $("#lrc").value;   // 先記下是哪一首：0.7 秒內換歌時不會存到別首
   saveTimer = setTimeout(async () => {
-    try { await api(`/api/songs/${S.song.id}/lyrics`, { method: "PUT", json: { lrc: $("#lrc").value } }); reloadLyrState().catch(() => {}); toast("歌詞已儲存", 1500); }
+    try {
+      await api(`/api/songs/${id}/lyrics`, { method: "PUT", json: { lrc, aligned: !!aligned } });
+      if (S.song && S.song.id === id) reloadLyrState().catch(() => {});
+      toast("歌詞已儲存", 1500);
+    }
     catch (e) { toast(e.message); }
   }, 700);
 }
@@ -2496,6 +2501,7 @@ function applyLyrState(lyr) {
   $("#use-online").hidden = !lyr.online || lyr.source === "online";
   $("#lyr-warn").hidden = !(lyr.unreliable && empty);
   $("#lyr-warn-why").textContent = (lyr.reasons || []).length ? `原因：${lyr.reasons.join("、")}。建議用線上歌詞或匯入歌詞檔。` : "";
+  syncAlignDone(lyr, empty);
   const rec = lyr.recognized !== false;   // 1.6.5：匯入時沒有自動辨識的歌
   $("#lyr-warn-title").textContent = rec ? "自動辨識的歌詞不夠準確，已先留白" : "還沒有歌詞（線上沒有找到相符的版本，或還在背景搜尋）";
   $("#lyr-warn-show").hidden = !rec || !lyr.auto;
@@ -2503,6 +2509,19 @@ function applyLyrState(lyr) {
   $("#cand-hint").textContent = lyr.unreliable || !lyr.auto
     ? (rec ? "辨識結果不可靠，依歌名和歌曲長度排序；選有「時間軸」的版本最省事。" : "依歌名和歌曲長度排序；選有「時間軸」的版本最省事。")
     : "相似度是和自動辨識結果比對的程度，越高越可能是同一首歌、同一個版本。";
+}
+/* 2.4.5：這首已經自動對齊過就在「貼上正確歌詞」那塊提醒，不用再對一次 */
+function syncAlignDone(lyr, empty) {
+  const el = $("#align-done");
+  const done = !empty && (lyr.source === "claude" || lyr.source === "aligned" || (lyr.source === "manual" && lyr.align_method));
+  el.hidden = !done;
+  if (!done) return;
+  const how = lyr.source === "claude" || String(lyr.align_method || "").startsWith("claude") ? "Claude 對齊" : "本機對齊";
+  const d = lyr.aligned_at ? new Date(lyr.aligned_at * 1000) : null;
+  const when = d ? `（${d.getMonth() + 1}/${d.getDate()} ${d.getHours()}:${String(d.getMinutes()).padStart(2, "0")}）` : "";
+  const edited = lyr.source !== "manual" ? "" : d ? "，之後手動調整過" : "";   // 舊的對齊紀錄分不出有沒有手動改過
+  $("#align-done-text").textContent = `這首已經用「${how}」對齊過${when}${edited}`;
+  $("#align-done-hint").textContent = lyr.source === "manual" ? "再對齊一次會蓋掉手動調整的時間" : "不用再對齊，除非要換歌詞";
 }
 async function reloadLyrState() {
   const lyr = await api(`/api/songs/${S.song.id}/lyrics`);
@@ -3143,7 +3162,7 @@ function afterAlign(lrc, msg) {
   S.lines.forEach((l, i) => {   // 有逐字時間就用；沒有的句子才依旋律分配
     if (!l.chars || !l.chars.length || l.chars.every(c => c.t == null)) autoChars(l, i);
   });
-  setLineEnds(); commitLines(true);
+  setLineEnds(); commitLines(true, true);
   $("#align-state").textContent = msg;   // 顯示方式維持使用者原本的設定（不再自動改成「歌詞在旋律上」）
   rollNotice("自動對齊完成");
 }

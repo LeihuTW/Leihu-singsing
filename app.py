@@ -860,6 +860,7 @@ def get_lyrics(sid):
                    recognized=meta.get("lyrics_recognized") is not False or (d / "lyrics_auto.lrc").exists(),
                    reasons=(meta.get("lyrics_quality") or {}).get("reasons", []),
                    language=meta.get("language"), song_language=meta.get("lyrics_language"),
+                   align_method=meta.get("align_method"), aligned_at=meta.get("aligned_at"),
                    kana_fix=meta.get("kana_fix") or {}, kana_at=meta.get("kana_at") or {})
 
 
@@ -934,14 +935,19 @@ def use_lyrics(sid):
 @app.put("/api/songs/<sid>/lyrics")
 def put_lyrics(sid):
     d = P.song_dir(sid)
-    lrc = (request.get_json(force=True) or {}).get("lrc", "")
+    body = request.get_json(force=True) or {}
+    lrc = body.get("lrc", "")
     P.atomic_write_text(d / "lyrics.lrc", lrc)
     with P._META_LOCK:   # 讀出到寫回之間不讓別的執行緒改這首歌的資料
         meta = P.read_meta(d)
         meta["steps"]["lyrics"] = bool(lrc.strip())
         if meta.get("lyrics_source") == "online" and lrc.strip():
             P.atomic_write_text(d / "lyrics_online.lrc", lrc)   # 調整線上歌詞的時間：存回線上歌詞那一份
-        else:
+        elif not (body.get("aligned") and meta.get("lyrics_source") in ("aligned", "claude")):
+            # aligned＝自動對齊完成後畫面自己存的那一次，不算手動改過
+            if meta.get("lyrics_source") not in ("aligned", "claude", "manual") or not lrc.strip():
+                meta.pop("align_method", None)   # 換過別的歌詞：以前的對齊紀錄不算數
+                meta.pop("aligned_at", None)
             meta["lyrics_source"] = "manual"
         if lrc.strip():
             meta["notes"] = [x for x in meta.get("notes", []) if "歌詞辨識沒有完成" not in x]
@@ -1470,7 +1476,7 @@ def claude_align(sid):
     lrc = P.lines_to_lrc(out)
     P.atomic_write_text(d / "lyrics.lrc", lrc)
     steps = dict(P.read_meta(d).get("steps") or {}, lyrics=True)
-    P.update_meta(d, steps=steps, lyrics_source="claude", align_ratio=round(ratio, 2), align_method=method)   # Claude 回應要等一陣子，不能整段鎖住
+    P.update_meta(d, steps=steps, lyrics_source="claude", align_ratio=round(ratio, 2), align_method=method, aligned_at=time.time())   # Claude 回應要等一陣子，不能整段鎖住
     note = (data.get("notes") or "").strip()
     if unsung:
         note = (f"第 {'、'.join(map(str, unsung))} 句這個版本好像沒有唱，可以考慮刪掉。" + (" " + note if note else "")).strip()

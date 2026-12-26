@@ -564,3 +564,7 @@ body:not(.yt-on) .yt-only { display: none !important; }
 .align-box { display: grid; gap: 8px; padding-bottom: 12px; border-bottom: 1px solid var(--line); }
 .align-box label { display: flex; flex-wrap: wrap; gap: 4px 10px; align-items: baseline; }
 .align-box textarea { min-height: 120px; }
+.align-done { display: flex; flex-wrap: wrap; gap: 2px 10px; align-items: baseline; padding: 8px 12px; border-radius: 8px;
+  border: 1px solid color-mix(in srgb, var(--good) 40%, transparent); background: color-mix(in srgb, var(--good) 10%, transparent); }
+.align-done[hidden] { display: none; }
+.align-done b { color: var(--good); }
