@@ -11,6 +11,7 @@
   --lane-k: #dde2e8;
   --melody: #c06a14;
   --voice: #1d78bb;
+  --peer: #7a4fc4;
   --good: #2c8f5c;
   --bad: #cc4237;
   --accent: #0f6f73;
@@ -38,6 +39,7 @@
     --lane-k: #0f151b;
     --melody: #f0a04a;
     --voice: #5cb2ef;
+    --peer: #b196f5;
     --good: #4cc387;
     --bad: #f06a5f;
     --accent: #3cb6ad;
@@ -568,3 +570,27 @@ body:not(.yt-on) .yt-only { display: none !important; }
   border: 1px solid color-mix(in srgb, var(--good) 40%, transparent); background: color-mix(in srgb, var(--good) 10%, transparent); }
 .align-done[hidden] { display: none; }
 .align-done b { color: var(--good); }
+
+/* 2.5.0 合唱 */
+.duet-row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; padding: 8px 14px; border-top: 1px solid var(--line); }
+.duet-row .lv-vol { margin-left: 0; font-size: 13px; } .duet-row .lv-vol input { width: 120px; }
+.du-dot { width: 9px; height: 9px; border-radius: 50%; background: var(--muted); flex: none; }
+.duet-row[data-q="ok"] .du-dot { background: var(--good); } .duet-row[data-q="mid"] .du-dot { background: var(--melody); } .duet-row[data-q="bad"] .du-dot { background: var(--bad); }
+#du-mute.on { background: var(--bad); color: #fff; border-color: var(--bad); }
+.duet-sheet { width: min(620px, 100%); gap: 14px; }
+.duet-sheet .seg { justify-self: start; } .duet-sheet p { margin: 0; } .duet-sheet .detail { gap: 14px; font-size: 14px; }
+.du-two { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 12px; }
+.du-card { display: grid; gap: 8px; align-content: start; padding: 14px; border: 1px solid var(--line); border-radius: 10px; }
+.du-card > button { justify-self: start; }
+.du-code { font-family: var(--mono); font-size: 18px; letter-spacing: .08em; flex: 1; }
+#du-code { font-family: var(--mono); letter-spacing: .06em; text-transform: uppercase; }
+.du-err { padding: 10px 12px; border: 1px solid var(--bad); border-radius: 8px; color: var(--bad); font-size: 14px; }
+.du-steps { margin: 0; padding-left: 1.4em; display: grid; gap: 8px; font-size: 13.5px; }
+.du-steps .row { margin-top: 4px; }
+.du-meter { flex: 0 0 120px; }
+.lyr-tags { position: absolute; left: 0; top: 0; bottom: 0; width: 72px; pointer-events: none; z-index: 2; }
+.ptag { position: absolute; left: 8px; transform: translateY(-50%); max-width: 60px; padding: 1px 7px; font-size: 12px; line-height: 1.6; pointer-events: auto;
+  display: block; overflow: hidden; text-overflow: ellipsis; background: var(--panel); color: var(--muted); }
+.ptag[hidden] { display: none; }
+.ptag.me { color: var(--voice); border-color: var(--voice); } .ptag.you { color: var(--peer); border-color: var(--peer); }
+.lyr.duet[data-part="me"] .lyr-now .fill { color: var(--voice); } .lyr.duet[data-part="you"] .lyr-now .fill { color: var(--peer); }

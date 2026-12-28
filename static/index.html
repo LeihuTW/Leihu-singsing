@@ -17,6 +17,7 @@
     <button id="nav-about" class="tab" hidden>關於開發者</button>
   </nav>
   <span class="spacer"></span>
+  <button id="duet-btn" class="tab" title="和別人即時一起唱：兩台練唱台直接連線，伴奏、歌詞、播放都同步，人聲自動對齊">合唱</button>
   <button id="live-toggle" class="tab" title="直播時用：只留歌曲清單和大字歌詞，加上播放、KEY、音量和歌詞即時調整">直播模式</button>
   <a id="update-chip" class="chip new" href="https://github.com/LeihuTW/Leihu-singsing/releases/latest" data-ext hidden title="更新會保留歌曲庫、錄音和設定"></a>
   <button id="claude-chip" class="chip" title="查看 Claude 用量" hidden>Claude：未設定</button>
@@ -118,6 +119,7 @@
       </div>
       <div id="split" class="split" role="separator" aria-orientation="horizontal" aria-label="拖曳調整旋律和歌詞的高度比例" tabindex="0" title="拖曳調整旋律區和歌詞區的比例，雙擊還原"><span></span></div>
       <div class="lyr" id="lyr">
+        <div id="lyr-tags" class="lyr-tags" aria-label="合唱時每一句誰唱"></div>
         <div class="lyr-size"><button id="lyr-smaller" class="ghost" aria-label="歌詞縮小">A−</button><button id="lyr-bigger" class="ghost" aria-label="歌詞放大">A＋</button></div>
         <div id="lyr-count" class="lyr-count" hidden></div>
         <div id="lyr-prev" class="lyr-prev"></div>
@@ -198,6 +200,14 @@
         <button id="lv-flag" class="ghost" title="歌詞不準先標起來，下播後到歌曲庫的「歌詞待修」一次處理（Ctrl+Alt+F）">歌詞待修</button>
         <button id="lv-setlist" class="ghost" title="這段時間唱過的歌（播放超過 30 秒就會記下來）；也能回顧過去的場次、產生 YouTube 章節">直播歌單</button>
         <span class="hint">調整會自動儲存</span>
+      </div>
+      <div id="duet-row" class="duet-row" role="toolbar" aria-label="合唱" hidden>
+        <i class="du-dot" aria-hidden="true"></i><b id="du-peer"></b><span id="du-net" class="hint"></span>
+        <button id="du-solo" class="ghost" hidden title="對方還在載入：先開始唱，對方載好後會從正在播的地方接上">不等了，先開始</button>
+        <span class="spacer"></span>
+        <label id="du-vol-wrap" class="lv-vol" hidden>對方的聲音 <input id="du-vol" type="range" min="0" max="2" step="0.05" value="1"></label>
+        <button id="du-mute" type="button" aria-pressed="false" title="暫時不把我的聲音傳給對方">我的聲音：開</button>
+        <button id="du-open" type="button">合唱房</button>
       </div>
     </div>
 
@@ -373,6 +383,55 @@
     </div>
   </section>
 </main>
+
+<!-- 2.5.0 合唱 -->
+<div id="duet-dlg" class="modal" hidden>
+  <div class="sheet duet-sheet" role="dialog" aria-modal="true" aria-labelledby="du-title">
+    <div class="row"><h1 id="du-title">合唱</h1><span class="spacer"></span><button id="du-close" class="ghost">關閉</button></div>
+    <p id="du-err" class="du-err" role="alert" hidden></p>
+
+    <div id="du-idle" class="detail">
+      <p class="hint">兩台練唱台直接連線一起唱：伴奏、歌詞、播放、KEY 都同步，人聲自動對齊。兩邊都要戴耳機，都要用 2.5.0 以上的版本，建議用有線網路。</p>
+      <label class="field"><span>我的名字（對方會看到）</span><input id="du-name" type="text" maxlength="20" autocomplete="off" placeholder="歌友"></label>
+      <div class="du-two">
+        <div class="du-card"><b>開房間</b><span class="hint">歌由你選。你的直播不用改設定。</span><button id="du-create" class="primary">開房間</button></div>
+        <div class="du-card"><b>加入對方的房間</b><span class="hint">貼上對方給你的邀請碼。</span><input id="du-code" type="text" autocomplete="off" spellcheck="false" placeholder="ABCD-EFGH-JKMN" aria-label="邀請碼"><button id="du-join">加入</button></div>
+      </div>
+      <p class="hint">兩台電腦直接連線時，對方有辦法查到你的 IP，請只和信任的人合唱。</p>
+    </div>
+
+    <div id="du-room" class="detail" hidden>
+      <div id="du-code-box" class="du-card"><b>邀請碼</b>
+        <div class="row"><span id="du-code-v" class="du-code">••••-••••-••••</span><button id="du-copy" class="primary">複製</button><button id="du-show" title="直播時建議不要顯示">顯示</button></div></div>
+      <p id="du-status" role="status"></p>
+      <p id="du-heard" class="hint"></p>
+      <div id="du-mode-box" class="field"><span>聲音對齊方式（房主決定）</span>
+        <div class="seg" role="group"><button type="button" data-du-mode="me" title="你和你的觀眾聽到的完全對齊；對方聽你會慢一點">直播優先</button><button type="button" data-du-mode="even" title="互相都慢一點點，平常練唱用；要直播的話兩邊都要用下面的 OBS 來源">兩邊平均</button></div></div>
+      <div class="field"><span>誰唱哪一句（也可以點歌詞左邊的標籤一句一句改）</span>
+        <div class="row"><button id="du-all">全部一起唱</button><button id="du-turn">一人一句</button></div></div>
+      <div class="field"><span>我的麥克風</span>
+        <div class="row"><select id="du-mic" style="flex:1;min-width:0" aria-label="麥克風"></select><div class="meter du-meter" aria-hidden="true"><div id="du-lv" class="bar"></div></div></div>
+        <div class="row"><button id="du-cal" title="把耳機貼近麥克風再按，會放出幾聲短音。直播中請先靜音">校正延遲</button><span id="du-cal-v" class="hint"></span></div>
+        <span class="hint">選只有你聲音的那一個，不要選有混到音樂的。校正時把耳機貼近麥克風，會放出幾聲短音；換耳機、麥克風或音效卡後要重新校正。</span></div>
+      <div class="field"><span>我的直播</span>
+        <p id="du-live-no" class="hint">不用改設定：對方的聲音會和伴奏一起，從你原本的音樂輸出裝置出去。</p>
+        <div id="du-live-yes" class="du-card" hidden>
+          <div class="row"><b>OBS 要用這個聲音來源</b><span class="spacer"></span><span id="du-obs" class="chip">OBS 還沒連上</span></div>
+          <span class="hint">你耳機裡聽對方會慢一點，直接播出去觀眾會聽到兩個人沒對齊。這個來源會把伴奏和兩個人的聲音重新對齊。</span>
+          <ol class="du-steps">
+            <li>OBS「來源」按 ＋ →「瀏覽器」，網址貼上：<div class="row"><input id="du-url" type="text" readonly style="flex:1;min-width:0" aria-label="OBS 網址"><button id="du-url-copy" class="primary">複製</button></div></li>
+            <li>勾選「使用 OBS 控制音訊」，按確定。</li>
+            <li id="du-mute-tip">唱歌時，把 OBS 裡原本的麥克風和練唱台（或桌面音訊）靜音，不然會聽到兩次。</li>
+            <li id="du-own-tip" hidden>把 OBS 裡的練唱台（或桌面音訊）靜音；麥克風保持開著，在「進階音訊屬性」把麥克風的「同步位移」設成 <b id="du-own-ms">420</b> 毫秒，再聽聽看微調。</li>
+            <li>嘴型要對上：在 VTube Studio 的來源加濾鏡「繪製延遲」，設 <b id="du-late">500</b> 毫秒。</li>
+          </ol>
+          <label class="hint"><input id="du-own-obs" type="checkbox"> 我的聲音改用 OBS 原本的麥克風（想保留 OBS 的麥克風濾鏡時用）</label>
+          <label class="lv-vol">直播裡我的音量 <input id="du-own" type="range" min="0" max="2" step="0.05" value="1"></label>
+        </div></div>
+      <div class="row"><span class="spacer"></span><button id="du-leave" class="danger">離開合唱房</button></div>
+    </div>
+  </div>
+</div>
 
 <div id="share" class="modal" hidden>
   <div class="sheet share-sheet" role="dialog" aria-modal="true" aria-labelledby="share-title">
@@ -751,5 +810,6 @@
 </div>
 <div id="toast" class="toast" role="status" hidden></div>
 <script src="/static/app.js"></script>
+<script src="/static/duet.js"></script>
 </body>
 </html>

@@ -74,6 +74,7 @@ DEFAULT_CONFIG = {
     "global_hotkeys": True,   # 1.7：Ctrl+Alt 全域快捷鍵（重開練唱台後生效）   # 匯入時自動辨識歌詞（關閉時直接套用線上搜尋到的第一個版本）
     "audio_out": "",   # 音樂輸出裝置名稱；空字串＝系統預設
     "monitor_out": "",   # 「原唱只給我聽」時，自己聽的裝置（耳機）名稱
+    "duet_ice": [],   # 2.5.0 合唱：兩邊網路不能直連時，自備中繼伺服器（進階；[{"urls": "turn:…", "username": "…", "credential": "…"}]）
     "font": "huninn",   # 介面與歌詞字體：huninn（內建 jf open 粉圓）／kai（楷書）／sans（黑體）
     "pitch_model": "auto",
     "claude_model": "claude-sonnet-5-5",
@@ -4547,7 +4548,7 @@ def similarity(recognized: str, candidate: str) -> float | None:
     return round(sum(x.size for x in m.get_matching_blocks()) / len(a), 3)
 
 
-USER_AGENT = "LeihuLiantai/2.4.5 (+https://github.com/LeihuTW/Leihu-singsing)"   # HTTP 標頭只能用英文字
+USER_AGENT = "LeihuLiantai/2.5.0 (+https://github.com/LeihuTW/Leihu-singsing)"   # HTTP 標頭只能用英文字
 
 
 def _http_json(url: str, headers: dict | None = None, timeout: int = 8):

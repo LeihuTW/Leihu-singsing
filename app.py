@@ -24,7 +24,7 @@ import score_sheet as SS   # 1.7：旋律譜匯出
 import exporter as EX      # 2.3.0：匯出歌單、直播歌單回顧
 import hotkeys as HK   # 2.0：自訂全域快捷鍵
 
-VERSION = "2.4.5"
+VERSION = "2.5.0"
 HOST, PORT = "127.0.0.1", int(os.environ.get("LIANTAI_PORT", "8765"))
 app = Flask(__name__, static_folder=str(P.ROOT / "static"), static_url_path="/static")
 app.config["MAX_CONTENT_LENGTH"] = 1024 * 1024 * 1024
@@ -58,7 +58,8 @@ def index():
 class _QuietPolls(logging.Filter):
     """畫面每 1～5 秒會來問一次狀態，這些成功的例行請求不寫進 logs/app.log（不然一個月就幾十 MB，
     也蓋掉真正有用的訊息）。失敗的照樣記。"""
-    QUIET = ('"GET /api/status', '"GET /api/overlay', '"POST /api/overlay', '"GET /api/hotkeys/', '"GET /static/')
+    QUIET = ('"GET /api/status', '"GET /api/overlay', '"POST /api/overlay', '"GET /api/hotkeys/', '"GET /static/',
+             '"POST /api/duet/live')
 
     def filter(self, record: logging.LogRecord) -> bool:
         msg = record.getMessage()
@@ -758,6 +759,9 @@ def rename(sid):
     if "lyrics_language" in body:   # 這首歌的辨識語言；null＝依設定
         v = body.get("lyrics_language")
         changes["lyrics_language"] = v if v in ("", "zh", "ja", "en", "ko", "yue") else None
+    if isinstance(body.get("duet_parts"), list):   # 2.5.0 合唱：哪一句誰唱（0 一起、1 房主、2 對方），依歌詞文字記
+        changes["duet_parts"] = [[str(x[0])[:200], int(x[1])] for x in body["duet_parts"][:600]
+                                 if isinstance(x, list) and len(x) == 2 and x[1] in (0, 1, 2)]
     meta = P.update_meta(d, **changes)
     if "key" in changes:
         prerender_key(sid)
@@ -1770,6 +1774,93 @@ def overlay_get():
     if request.args.get("ver") != str(o["ver"]):
         out["lines"] = o["lines"]
     return jsonify(out)
+
+
+# ---------------------------------------------------------------- 2.5.0 合唱
+# 兩台練唱台直接互連，聲音不經過這裡；這裡只做兩件事：
+#   1. 把目前 KEY／速度的分軌壓小，讓畫面傳給對方（對方只放在記憶體，離開就沒了）
+#   2. 把畫面混好的直播聲音轉給 OBS 的「瀏覽器」來源（/duet-live）
+DUET_TMP = Path(tempfile.gettempdir()) / "LeihuLiantai-duet"
+DUET_RATE = {"inst": "160k", "lead": "64k", "back": "64k"}   # 一首約 6 MB
+_duet_lock = threading.Lock()
+_duet_cv = threading.Condition()
+DUET_LIVE = {"q": [], "seq": 0, "n": 0}   # q：最近幾秒的聲音；n：有幾個 OBS 來源在聽
+
+
+@app.get("/api/songs/<sid>/duet/<stem>")
+def duet_stem(sid, stem):
+    d = P.song_dir(sid)
+    if stem not in P.STEMS:
+        abort(404)
+    key, speed = _key_speed()
+    src = P.stem_path(P.variant_dir(d, key, speed), stem)
+    if not src.exists():
+        abort(404)
+    _VARIANT_USED[sid] = time.time()
+    out = DUET_TMP / f"{sid}_{key}_{round(speed * 100)}_{stem}_{int(src.stat().st_mtime)}.ogg"
+    if not out.exists():
+        DUET_TMP.mkdir(parents=True, exist_ok=True)
+        tmp = out.with_name(f"{out.stem}.{uuid.uuid4().hex[:6]}.tmp.ogg")
+        try:
+            SH._run([SH._ffmpeg(), "-y", "-loglevel", "error", "-i", str(src), "-c:a", "libopus", "-b:a", DUET_RATE[stem],
+                     "-compression_level", "5", str(tmp)])
+            tmp.replace(out)
+        except Exception as e:   # 壓縮不了就傳原檔，只是比較慢
+            P.log_error("duet_stem", e)
+            tmp.unlink(missing_ok=True)
+            return _no_store(send_file(src, mimetype="audio/flac" if src.suffix == ".flac" else "audio/wav", max_age=0))
+    return _no_store(send_file(out, mimetype="audio/ogg", max_age=0))
+
+
+@app.post("/api/duet/clear")
+def duet_clear():
+    """離開合唱房：清掉傳給對方用的暫存檔。"""
+    with _duet_lock:
+        shutil.rmtree(DUET_TMP, ignore_errors=True)
+    return jsonify(ok=True)
+
+
+@app.get("/duet-live")
+def duet_live_page():
+    return send_from_directory(app.static_folder, "duet-live.html", max_age=0)
+
+
+@app.post("/api/duet/live")
+def duet_live_put():
+    data = request.get_data(cache=False)
+    with _duet_cv:
+        n = DUET_LIVE["n"]
+        if data and n:
+            DUET_LIVE["seq"] += 1
+            DUET_LIVE["q"].append((DUET_LIVE["seq"], data))
+            del DUET_LIVE["q"][:-80]
+            _duet_cv.notify_all()
+    return jsonify(n=n)
+
+
+@app.get("/api/duet/live/stream")
+def duet_live_stream():
+    idle = (0x4C445431).to_bytes(4, "little") + bytes(28)   # 沒有聲音的空包：讓 OBS 那邊關掉時這裡馬上知道
+
+    def gen():
+        with _duet_cv:
+            DUET_LIVE["n"] += 1
+            last = DUET_LIVE["seq"]
+        try:
+            yield idle
+            while True:
+                with _duet_cv:
+                    if DUET_LIVE["seq"] == last:
+                        _duet_cv.wait(1.0)
+                    out = [b for s, b in DUET_LIVE["q"] if s > last]
+                    last = DUET_LIVE["seq"]
+                yield b"".join(out) or idle
+        finally:
+            with _duet_cv:
+                DUET_LIVE["n"] -= 1
+                if not DUET_LIVE["n"]:
+                    DUET_LIVE["q"].clear()
+    return _no_store(app.response_class(gen(), mimetype="application/octet-stream"))
 
 
 # ---------------------------------------------------------------- 2.3.0 歌曲庫／模型搬移

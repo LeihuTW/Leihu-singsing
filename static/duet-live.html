@@ -1,0 +1,118 @@
+<!doctype html>
+<html lang="zh-Hant-TW">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>雷虎練唱台 合唱直播聲音</title>
+<style>
+  /* 給 OBS「瀏覽器」來源用：只有聲音，畫面是透明的。用一般瀏覽器打開時才顯示說明 */
+  html, body { margin: 0; height: 100%; background: transparent; }
+  #info { display: none; font: 16px/1.7 "Microsoft JhengHei", "Noto Sans TC", sans-serif; padding: 24px; color: #1c2730; background: #fbfcfd; min-height: 100%; box-sizing: border-box; }
+  #info button { font: inherit; padding: 8px 18px; border-radius: 8px; border: 1px solid #0f6f73; background: #0f6f73; color: #fff; cursor: pointer; }
+  #info p { margin: 0 0 12px; }
+</style>
+</head>
+<body>
+<div id="info">
+  <p><b>這是合唱時給 OBS 用的聲音來源。</b></p>
+  <p>在 OBS 的「來源」按 ＋ →「瀏覽器」，把這一頁的網址貼到「網址」，勾選「使用 OBS 控制音訊」就可以。</p>
+  <p><button id="try">在這裡試聽</button></p>
+  <p id="st"></p>
+</div>
+<script>
+"use strict";
+const ME = new URLSearchParams(location.search).get("me") !== "0";   // me=0：不含自己的聲音（自己的聲音走 OBS 原本的麥克風）
+const ST = { ctx: null, node: null, v: null, bins: [], blocks: 0, state: "", err: 0 };
+const say = t => { if (t !== ST.state) { ST.state = t; document.getElementById("st").textContent = t; } };
+const CODE = `
+class Live extends AudioWorkletProcessor {
+  constructor() {
+    super();
+    const N = this.N = 1 << 18; this.M = N - 1; this.l = new Float32Array(N); this.r = new Float32Array(N); this.t = new Int32Array(N).fill(-1);
+    this.o = null; this.sr = sampleRate; this.pos = null; this.g = 0; this.last = [0, 0]; this.q = 0; this.miss = 0; this.jump = 0;
+    this.port.onmessage = e => {
+      const m = e.data, M = this.M;
+      this.sr = m.sr; this.o = m.o;
+      for (let k = 0; k < m.n; k++) { const p = m.f + k, j = p & M, a = m.me ? m.d[k * 3 + 2] : 0; this.l[j] = (m.d[k * 3] + a) / 32768; this.r[j] = (m.d[k * 3 + 1] + a) / 32768; this.t[j] = p | 0; }
+    };
+  }
+  at(b, p) {
+    const M = this.M, i = Math.floor(p), f = p - i, t = this.t;
+    if (t[(i - 1) & M] !== ((i - 1) | 0) || t[i & M] !== (i | 0) || t[(i + 1) & M] !== ((i + 1) | 0) || t[(i + 2) & M] !== ((i + 2) | 0)) return null;
+    const a = b[(i - 1) & M], x = b[i & M], c = b[(i + 1) & M], e = b[(i + 2) & M];
+    return x + 0.5 * f * (c - a + f * (2 * a - 5 * x + 4 * c - e + f * (3 * (x - c) + e - a)));
+  }
+  process(_, outs) {
+    const [L, R] = outs[0], n = L.length;
+    if ((++this.q & 3) === 0) this.port.postMessage({ n: currentFrame, miss: this.miss, jump: this.jump, err: this.e });
+    if (this.o == null) return true;
+    const st = this.sr / sampleRate, want = currentFrame * st + this.o;       // 這一刻該播到哪
+    if (this.pos == null || Math.abs(want - this.pos) > this.sr * 0.06) { this.pos = want; this.g = 0; this.jump++; }
+    this.e = (want - this.pos) / this.sr * 1000;
+    const adj = Math.max(-0.002, Math.min(0.002, (want - this.pos) / this.sr * 0.5));   // 兩邊時脈快慢不同：微調速度慢慢跟上
+    for (let i = 0; i < n; i++) {
+      const a = this.at(this.l, this.pos), b = a === null ? null : this.at(this.r, this.pos);
+      if (a !== null) { this.g = Math.min(1, this.g + 1 / 96); this.last = [a, b]; } else { this.g = Math.max(0, this.g - 1 / 96); this.miss++; }
+      L[i] = this.last[0] * this.g; if (R) R[i] = this.last[1] * this.g;
+      this.pos += st * (1 + adj);
+    }
+    return true;
+  }
+}
+registerProcessor("live", Live);`;
+async function start() {
+  if (ST.ctx) return ST.ctx.resume();
+  const c = ST.ctx = new AudioContext({ latencyHint: "interactive" });
+  await c.audioWorklet.addModule(URL.createObjectURL(new Blob([CODE], { type: "application/javascript" })));
+  const node = ST.node = new AudioWorkletNode(c, "live", { numberOfInputs: 0, outputChannelCount: [2] });
+  const lim = c.createDynamicsCompressor();
+  lim.threshold.value = -1; lim.knee.value = 0; lim.ratio.value = 20; lim.attack.value = 0.002; lim.release.value = 0.15;
+  node.connect(lim).connect(c.destination);
+  node.port.onmessage = ({ data }) => {   // 播放時脈和系統時脈的差（取最近幾秒的最大值）
+    const t = performance.now(), d = data.n / c.sampleRate * 1000 - t, k = Math.floor(t / 500), b = ST.bins, x = b[b.length - 1];
+    if (!x || x.k !== k) { b.push({ k, d }); if (b.length > 6) b.shift(); } else if (d > x.d) x.d = d;
+    ST.v = Math.max(...b.map(y => y.d)); ST.stat = data;
+  };
+  c.resume(); read();
+}
+async function read() {
+  for (;;) {
+    try {
+      const r = await fetch("/api/duet/live/stream", { cache: "no-store" });
+      if (!r.ok) throw new Error(r.status);
+      say("已連上練唱台，等合唱的聲音…");
+      const rd = r.body.getReader(); let buf = new Uint8Array(0);
+      for (;;) {
+        const { value, done } = await rd.read(); if (done) break;
+        const nb = new Uint8Array(buf.length + value.length); nb.set(buf); nb.set(value, buf.length); buf = nb;
+        let p = 0;
+        while (buf.length - p >= 32) {
+          const v = new DataView(buf.buffer, buf.byteOffset + p, 32);
+          if (v.getUint32(0, true) !== 0x4C445431) throw new Error("資料錯位");
+          const n = v.getUint32(4, true), size = 32 + n * 6;
+          if (buf.length - p < size) break;
+          if (n && ST.v != null) {
+            const sr = v.getFloat32(8, true), due = v.getFloat64(16, true), f = v.getFloat64(24, true);
+            // 頁面音訊時間 T（毫秒）對應的系統時間 = T - v + timeOrigin；換成來源的取樣編號
+            const o = f + (performance.timeOrigin - ST.v - due) * sr / 1000;
+            ST.node.port.postMessage({ sr, o, f, n, me: ME, d: new Int16Array(buf.slice(p + 32, p + size).buffer) });
+            if (++ST.blocks % 50 === 1) say("播放中");
+          }
+          p += size;
+        }
+        buf = buf.slice(p);
+      }
+    } catch (e) { ST.err++; }
+    say("練唱台沒有開，或已經關掉，重新連線中…");
+    await new Promise(k => setTimeout(k, 1000));
+  }
+}
+if (window.obsstudio) start();
+else {
+  document.getElementById("info").style.display = "block";
+  document.getElementById("try").onclick = start;
+  const c = new AudioContext(); if (c.state === "running") { c.close(); start(); } else c.close();   // 不是 OBS 但允許自動播放（其他直播軟體）：直接開始
+}
+</script>
+</body>
+</html>
