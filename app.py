@@ -24,7 +24,7 @@ import score_sheet as SS   # 1.7：旋律譜匯出
 import exporter as EX      # 2.3.0：匯出歌單、直播歌單回顧
 import hotkeys as HK   # 2.0：自訂全域快捷鍵
 
-VERSION = "2.5.0"
+VERSION = "2.5.0-test1"
 HOST, PORT = "127.0.0.1", int(os.environ.get("LIANTAI_PORT", "8765"))
 app = Flask(__name__, static_folder=str(P.ROOT / "static"), static_url_path="/static")
 app.config["MAX_CONTENT_LENGTH"] = 1024 * 1024 * 1024
@@ -2697,7 +2697,8 @@ ASSET_PREFIX = "https://github.com/LeihuTW/Leihu-singsing/releases/download/"
 
 
 def _ver(s: str) -> tuple:
-    return tuple(int(x) for x in re.findall(r"\d+", s)[:3])
+    """版本比較用。測試版（2.5.0-test1）算比同號的正式版舊，正式版出來時才會提醒更新。"""
+    return tuple((*(int(x) for x in re.findall(r"\d+", s)[:3]), 0 if "test" in s.lower() else 1))
 
 
 def _installed_copy() -> bool:
