@@ -203,7 +203,9 @@ function libSearch() {
     renderSongs();
   }, 180);
 }
+$("#lib-q").addEventListener("compositionend", e => { LIB.q = e.target.value.trim().toLowerCase(); libSearch(); });
 $("#lib-q").addEventListener("input", e => {
+  if (e.isComposing) return;   // 注音還沒選字：先不搜尋
   LIB.q = e.target.value.trim().toLowerCase(); libSearch();
 });
 LIB.sort = store.get("libSort", "new");
@@ -430,12 +432,12 @@ function ftRange() {
 function ftEnv() {   // 主唱的音量包絡（每 0.02 秒），畫「歌聲音量」用
   const b = S.bufs && S.bufs.lead;
   if (!b) return null;
-  if (FT.env && FT.envSpeed === S.speed) return FT.env;
+  if (FT.env && FT.envBuf === b) return FT.env;   // 換歌、換 KEY 後要重算
   const d = b.getChannelData(0), hop = Math.round(b.sampleRate * 0.02), n = Math.floor(d.length / hop), env = new Float32Array(n);
   let mx = 1e-6;
   for (let i = 0; i < n; i++) { let s2 = 0; for (let j = i * hop; j < (i + 1) * hop; j += 4) s2 += d[j] * d[j]; env[i] = Math.sqrt(s2 / (hop / 4)); mx = Math.max(mx, env[i]); }
   for (let i = 0; i < n; i++) env[i] /= mx;
-  FT.env = env; FT.envSpeed = S.speed;
+  FT.env = env; FT.envBuf = b;
   return env;
 }
 const FT_RULER = 24, FT_LINES = 56;
@@ -876,7 +878,8 @@ function queuePrefetch(t) {
 }
 function queueAtEnd() {   // 一首唱完：自動載入清單的下一首（不自動播放）
   if (!LIVE.on || !LIVE.queue.length || (window.DUET && DUET.guest)) return;
-  setTimeout(() => { if (!S.playing) queueNext(); }, 1500);
+  const req = S.openReq;   // 這段時間自己點了別首：不要再切走
+  setTimeout(() => { if (!S.playing && !S.wantPlay && req === S.openReq) queueNext(); }, 1500);
 }
 
 /* 前奏倒數：第一句前、或長間奏之後，下一句開口前 3 秒顯示 3、2、1 */
@@ -1755,6 +1758,7 @@ async function openSong(id) {
   ]);
   if (req !== S.openReq) return;
   pause();
+  S.varPlay = false; S.audioReq = (S.audioReq || 0) + 1;
   S.bufs = {}; S.dur = 0;   // 上一首的音訊先清掉：新的這首還沒載好（或載入失敗）時按播放，不會播到上一首
   S.song = song; titles[id] = song.title; syncFlagBtns();
   if (song.loudness_stale) waitLoudness(id);
@@ -2206,16 +2210,20 @@ $("#loop-btn").onclick = () => {
 
 async function changeVariant(key, speed) {
   if (window.DUET && DUET.asks(null, "variant", { key, speed })) { $("#key-sel").value = String(S.key); $("#speed").value = String(S.speed); return; }
-  const wasPlaying = S.playing;
+  const wasPlaying = S.playing || S.varPlay;   // 連續換兩次 KEY：第一次還沒載好，也算正在播
   const songT = cur();
   pause();
+  S.varPlay = wasPlaying;
   if (S.key !== clamp(key, -6, 6)) keyHintReset();
   S.key = clamp(key, -6, 6); S.speed = speed;
   $("#key-sel").value = String(S.key);
   $("#speed").value = String(S.speed);
   saveSongPrefs();
   computeRange();
-  await loadAudio();
+  const p = loadAudio(), req = S.audioReq;
+  await p;
+  if (req !== S.audioReq) return;   // 途中換了歌或又換 KEY：交給最新的那次
+  S.varPlay = false;
   S.t = songT;
   if (wasPlaying) play();
 }
@@ -2682,10 +2690,10 @@ const JA_RE = /[぀-ヿ㐀-鿿々]/, KANJI_RE = /[㐀-鿿々〆ヶ]/;
 const toHira = s => s.replace(/[ァ-ヶ]/g, c => String.fromCharCode(c.charCodeAt(0) - 0x60));
 function jaSong() {
   if (S.lyrLangUser && S.lyrLangUser !== "ja") return false;
-  if (S.lyrLang === "ja") return true;
   let k = 0, n = 0;
   for (const l of S.lines || []) for (const c of l.text) { if (/[぀-ヿ]/.test(c)) { k++; n++; } else if (/[㐀-鿿]/.test(c)) n++; }
-  return n > 0 && k / n >= 0.15;
+  // 2.5.0：以畫面上的歌詞為準。以前只看歌曲記錄的語言，中文歌先抓到日文歌詞、換回中文後還是一直標拼音
+  return n >= 10 ? k / n >= (S.lyrLang === "ja" ? 0.05 : 0.15) : S.lyrLang === "ja";
 }
 
 /* 平假名 → 羅馬拼音（平文式／Hepburn） */
@@ -3335,7 +3343,9 @@ function stopMic() {
 }
 function micFrame() {
   if (!S.mic) return;
-  if (++S.mic.tick % 2) return;
+  const nowMs = performance.now();   // 每秒約 30 次；以前跟著螢幕更新率跑，144 Hz 螢幕會多算一倍以上
+  if (nowMs - S.mic.tick < 30) return;
+  S.mic.tick = nowMs;
   S.mic.an.getFloatTimeDomainData(S.mic.buf);
   micLevel();
   const m = detect(S.mic.buf, mc().sampleRate);
@@ -3565,12 +3575,12 @@ function beginRecorder() {
   if (S.mic.tap) {
     const sr = mc().sampleRate;
     const rec = { pcm: [], n: 0, sr, f0: Math.round(mc().currentTime * sr), f1: null, start: cur() - 0.06 * S.speed,
-                  key: S.key, speed: S.speed, t0: performance.now(), keep: true, quiet: false };
+                  sid: S.song.id, key: S.key, speed: S.speed, t0: performance.now(), keep: true, quiet: false };
     S.recs.push(rec); S.rec = rec;
     return;
   }
   const mr = new MediaRecorder(S.mic.dest.stream);   // 錄的是調過增益、防爆音後的聲音
-  const rec = { mr, chunks: [], start: cur() - 0.06 * S.speed, key: S.key, speed: S.speed,
+  const rec = { mr, chunks: [], sid: S.song.id, start: cur() - 0.06 * S.speed, key: S.key, speed: S.speed,
                 t0: performance.now(), keep: true, quiet: false };
   mr.ondataavailable = e => e.data.size && rec.chunks.push(e.data);
   mr.onstop = () => { if (rec.keep) uploadTake(rec); };
@@ -3626,10 +3636,11 @@ async function uploadTake(r) {
     fd.append("start", r.start.toFixed(3)); fd.append("key", r.key);
     fd.append("speed", r.speed); fd.append("duration", dur.toFixed(2));
     toast("錄音已上傳，正在評分…");
-    const res = await api(`/api/songs/${S.song.id}/takes`, { method: "POST", body: fd });
-    await refreshTakes();
+    const here = () => S.song && S.song.id === r.sid;   // 停止錄音後馬上換歌：還是存到錄的那首
+    const res = await api(`/api/songs/${r.sid}/takes`, { method: "POST", body: fd });
+    if (here()) await refreshTakes();
     await waitJob(res.job);
-    await refreshTakes(res.id);
+    if (here()) await refreshTakes(res.id);
   } catch (e) { toast(e.message); }
 }
 function encodeWav(x, sr) {
@@ -4169,8 +4180,11 @@ function drawVoice(g, G, tAt, mAt, a, b, width, alpha, liveMode, octave = 0) {
   g.lineWidth = width; g.globalAlpha = alpha; g.lineCap = "round";
   let shift = liveMode ? (S.liveShift ?? 0) : octave * 12;
   let prev = null;
+  const right = G.tx(G.W) + 1;
   for (let i = a; i <= b; i++) {
-    const t = tAt(i), m = mAt(i);
+    const t = tAt(i);
+    if (t < G.left - 1 || t > right) { prev = null; continue; }   // 畫面外的不用算
+    const m = mAt(i);
     if (isNaN(m)) { prev = null; continue; }
     const ref = refAt(t);
     if (!isNaN(ref)) shift = 12 * Math.round((m - ref) / 12);
@@ -4309,7 +4323,7 @@ function frame() {
   if (S.dirty && !$("#view-practice").hidden) {
     S.dirty = false;
     const t = cur();
-    if (S.showMel) draw();
+    if (S.showMel && !document.body.classList.contains("live")) draw();   // 直播模式看不到旋律：不用畫
     updateLyrics(t); updateCountdown(t);
     const tt = `${fmt(t)} / ${fmt(S.dur || 0, 0)}`;
     if (tt !== lastTimeText) { $("#time").textContent = tt; lastTimeText = tt; }

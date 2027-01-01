@@ -366,7 +366,7 @@ var DUET = (() => {
     if (D.role !== "guest") return;
     const b = D.inbox;
     if (typeof d === "string") {
-      const h = JSON.parse(d);
+      let h; try { h = JSON.parse(d); } catch { return; }
       if (h.song) {
         D.inbox = { rev: num(h.song), total: Math.max(1, num(h.total, 1)), n: 0, got: {}, cur: null }; D.prog = 0; D.pending = null;
         if (S.playing) pause({ duet: true }); ui(); toast(`${D.peer} 選了「${clean(h.title, 60)}」，載入中…`, 3000); return;

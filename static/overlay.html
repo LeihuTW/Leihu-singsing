@@ -113,7 +113,7 @@ async function poll() {
       ST.base = { t: d.t, at: performance.now(), playing: d.playing, rate: d.rate };
     }
   } catch {
-    ST.sid = null;   // 練唱台關掉了：畫面清空
+    ST.sid = null; ST.ver = null; ST.lines = [];   // 練唱台關掉了：畫面清空，重新連上時整份重拿
     if (INFO) document.getElementById("info").classList.remove("on");
   }
   setTimeout(poll, 250);
@@ -166,6 +166,7 @@ function render() {
 }
 poll();
 requestAnimationFrame(render);
+if (document.fonts) document.fonts.ready.then(() => rows.forEach(r => (r.text = null)));   // 字型載入後字寬會變：重新計算大小
 </script>
 </body>
 </html>

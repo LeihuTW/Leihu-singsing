@@ -115,7 +115,7 @@ class DuetSeat extends AudioWorkletProcessor {
   }
   later(d) {   // 對方的聲音改晚 d 個取樣播（負的＝提早）
     if (this.seg(currentFrame)) this.off = { f: currentFrame, v: this.off.v + d, o: this.off.v };
-    else { const h = this.fh[this.fh.length - 1]; this.fh.push({ f: currentFrame, v: h.v - d, o: h.v }); if (this.fh.length > 6) this.fh.shift(); }
+    else { const h = this.fh[this.fh.length - 1]; if (!h) return; this.fh.push({ f: currentFrame, v: h.v - d, o: h.v }); if (this.fh.length > 6) this.fh.shift(); }
   }
   adapt() {   // 每半秒看一次：快斷了就晚一點播，太寬裕就早一點播
     const s = this.slack / 48, song = !!this.seg(currentFrame), stuck = this.idle > 60;   // stuck：對方那邊完全沒聲音過來（載入中、斷線），不是慢，不用調
@@ -164,7 +164,7 @@ class DuetMix extends AudioWorkletProcessor {
     if (this.dead) return false;
     if (!this.on || !this.p) { this.n = 0; return true; }
     const a = inputs[0], L = a && a[0], R = a && (a[1] || a[0]), P = inputs[1] && inputs[1][0], M = inputs[2] && inputs[2][0];
-    const len = (L || P || M || { length: 128 }).length, q = v => (v > 1 ? 32767 : v < -1 ? -32767 : Math.round(v * 32767));
+    const len = (L || P || M || { length: 128 }).length, q = v => (v > 2 ? 32767 : v < -2 ? -32767 : Math.round(v * 16384));   // 音樂加人聲可能超過滿刻度：留 6 dB，由直播頁的限幅器壓
     if (!this.n) this.f = currentFrame;
     for (let i = 0; i < len; i++) {
       const p = P ? P[i] * this.gp : 0, j = (this.n + i) * 3;

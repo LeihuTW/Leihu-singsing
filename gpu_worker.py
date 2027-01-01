@@ -280,6 +280,9 @@ def serve(address, authkey_hex: str, parent_pid: int) -> None:
         def progress(step, p):
             conn.send(("p", step, p))
         try:
+            if name != "mms" and "mms_align" in sys.modules:   # 對齊模型佔約 1.4 GB：換做別的工作時先放掉
+                sys.modules["mms_align"]._MODEL.clear()
+                _cleanup()
             if name != "probe":
                 _vram(f"{name} 開始")
             res = TASKS[name](P, progress, *args, **kw)

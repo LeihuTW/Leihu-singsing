@@ -60,9 +60,10 @@ def record(model: str, usage, purpose: str, song: str) -> dict:
         data = _load()
         data["calls"].append(entry)
         data["calls"] = data["calls"][-2000:]
-        tmp = USAGE_PATH.with_name(USAGE_PATH.name + ".tmp")   # 已經在 _lock 裡，同一時間只有一個人寫
-        tmp.write_text(json.dumps(data, ensure_ascii=False, indent=1), "utf-8")
-        tmp.replace(USAGE_PATH)
+        try:
+            P.atomic_write_text(USAGE_PATH, json.dumps(data, ensure_ascii=False, indent=1))
+        except OSError as e:   # 用量沒記到沒關係，不能讓已經花錢拿到的結果不見
+            P.log_error("usage.json", e)
     return entry
 
 

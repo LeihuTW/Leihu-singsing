@@ -24,7 +24,7 @@ import score_sheet as SS   # 1.7：旋律譜匯出
 import exporter as EX      # 2.3.0：匯出歌單、直播歌單回顧
 import hotkeys as HK   # 2.0：自訂全域快捷鍵
 
-VERSION = "2.5.0-test1"
+VERSION = "2.5.0-test2"
 HOST, PORT = "127.0.0.1", int(os.environ.get("LIANTAI_PORT", "8765"))
 app = Flask(__name__, static_folder=str(P.ROOT / "static"), static_url_path="/static")
 app.config["MAX_CONTENT_LENGTH"] = 1024 * 1024 * 1024
@@ -857,8 +857,12 @@ def get_lyrics(sid):
                 P.atomic_write_text(d / n, j)
                 t = j
         return t
+    lrc = rd("lyrics.lrc")
+    lang = P.lyrics_language(lrc, meta.get("language"))
+    if lang != meta.get("language"):
+        P.update_meta(d, language=lang)
     meta = P.read_meta(d)
-    return jsonify(lrc=rd("lyrics.lrc"), auto=rd("lyrics_auto.lrc"), online=rd("lyrics_online.lrc"),
+    return jsonify(lrc=lrc, auto=rd("lyrics_auto.lrc"), online=rd("lyrics_online.lrc"),
                    source=meta.get("lyrics_source"), online_info=meta.get("lyrics_online"),
                    unreliable=not P.recognition_reliable(meta),
                    recognized=meta.get("lyrics_recognized") is not False or (d / "lyrics_auto.lrc").exists(),
@@ -1326,14 +1330,12 @@ def take_export(sid, tid):
     SH.load_take(d, tid)
     title = P.read_meta(d).get("title", "我的演唱")
     base = P.downloads_dir() / P.APP_NAME / f"{_safe_name(title)[:50]}_我的演唱_{tid[:13]}"
-    sib = tuple("." + f for f in ("wav", "mp3", "mp4") if f in opts["formats"]) + (("_成績卡.png",) if "png" in opts["formats"] else ())
-    if any((base.with_name(base.name + s) if s.startswith("_") else base.with_suffix(s)).exists() for s in sib):
-        n = 2   # 同一次錄音匯出過：這次的檔名加上編號，不覆蓋上次的
-        while any((base.with_name(f"{base.name} ({n}){s}") if s.startswith("_") else base.with_name(f"{base.name} ({n})").with_suffix(s)).exists() for s in sib):
-            n += 1
-        base = base.with_name(f"{base.name} ({n})")
-    files = ([str(base.with_name(base.name + "_成績卡.png"))] if "png" in opts["formats"] else []) + \
-        [str(base.with_suffix("." + f)) for f in ("wav", "mp3", "mp4") if f in opts["formats"]]
+    sib = ["." + f for f in ("wav", "mp3", "mp4") if f in opts["formats"]] + (["_成績卡.png"] if "png" in opts["formats"] else [])
+    stem, n = base.name, 2   # 副檔名直接接在後面：歌名可能有「.」（No.1），用 with_suffix 會被切掉
+    while any(base.with_name(base.name + s).exists() for s in sib):   # 同一次錄音匯出過：加上編號，不覆蓋上次的
+        base = base.with_name(f"{stem} ({n})")
+        n += 1
+    files = [str(base.with_name(base.name + s)) for s in reversed(sib)]
     jid = jobs.submit("export", sid, lambda report: SH.export_take(d, tid, opts, base, report), label=tid)
     return jsonify(job=jid, files=files)
 
@@ -1840,7 +1842,7 @@ def duet_live_put():
 
 @app.get("/api/duet/live/stream")
 def duet_live_stream():
-    idle = (0x4C445431).to_bytes(4, "little") + bytes(28)   # 沒有聲音的空包：讓 OBS 那邊關掉時這裡馬上知道
+    idle = (0x4C445432).to_bytes(4, "little") + bytes(28)   # 沒有聲音的空包：讓 OBS 那邊關掉時這裡馬上知道
 
     def gen():
         with _duet_cv:

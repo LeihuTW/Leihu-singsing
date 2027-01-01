@@ -29,11 +29,11 @@ class Live extends AudioWorkletProcessor {
   constructor() {
     super();
     const N = this.N = 1 << 18; this.M = N - 1; this.l = new Float32Array(N); this.r = new Float32Array(N); this.t = new Int32Array(N).fill(-1);
-    this.o = null; this.sr = sampleRate; this.pos = null; this.g = 0; this.last = [0, 0]; this.q = 0; this.miss = 0; this.jump = 0;
+    this.o = null; this.sr = sampleRate; this.pos = null; this.g = 0; this.la = 0; this.lb = 0; this.q = 0; this.miss = 0; this.jump = 0;
     this.port.onmessage = e => {
       const m = e.data, M = this.M;
       this.sr = m.sr; this.o = m.o;
-      for (let k = 0; k < m.n; k++) { const p = m.f + k, j = p & M, a = m.me ? m.d[k * 3 + 2] : 0; this.l[j] = (m.d[k * 3] + a) / 32768; this.r[j] = (m.d[k * 3 + 1] + a) / 32768; this.t[j] = p | 0; }
+      for (let k = 0; k < m.n; k++) { const p = m.f + k, j = p & M, a = m.me ? m.d[k * 3 + 2] : 0; this.l[j] = (m.d[k * 3] + a) / 16384; this.r[j] = (m.d[k * 3 + 1] + a) / 16384; this.t[j] = p | 0; }
     };
   }
   at(b, p) {
@@ -52,8 +52,8 @@ class Live extends AudioWorkletProcessor {
     const adj = Math.max(-0.002, Math.min(0.002, (want - this.pos) / this.sr * 0.5));   // 兩邊時脈快慢不同：微調速度慢慢跟上
     for (let i = 0; i < n; i++) {
       const a = this.at(this.l, this.pos), b = a === null ? null : this.at(this.r, this.pos);
-      if (a !== null) { this.g = Math.min(1, this.g + 1 / 96); this.last = [a, b]; } else { this.g = Math.max(0, this.g - 1 / 96); this.miss++; }
-      L[i] = this.last[0] * this.g; if (R) R[i] = this.last[1] * this.g;
+      if (a !== null) { this.g = Math.min(1, this.g + 1 / 96); this.la = a; this.lb = b; } else { this.g = Math.max(0, this.g - 1 / 96); this.miss++; }
+      L[i] = this.la * this.g; if (R) R[i] = this.lb * this.g;
       this.pos += st * (1 + adj);
     }
     return true;
@@ -88,7 +88,7 @@ async function read() {
         let p = 0;
         while (buf.length - p >= 32) {
           const v = new DataView(buf.buffer, buf.byteOffset + p, 32);
-          if (v.getUint32(0, true) !== 0x4C445431) throw new Error("資料錯位");
+          if (v.getUint32(0, true) !== 0x4C445432) throw new Error("資料錯位");
           const n = v.getUint32(4, true), size = 32 + n * 6;
           if (buf.length - p < size) break;
           if (n && ST.v != null) {

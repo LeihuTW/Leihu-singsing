@@ -25,6 +25,38 @@ import numpy as np
 SR = 16000
 CJK = re.compile(r"[㐀-鿿豈-﫿\U00020000-\U0002ffff]")
 KANA = re.compile(r"[぀-ヿ]")
+HANGUL = re.compile(r"[가-힣]")
+_KANA_RO = {c: r for row, rs in (
+    ("あいうえお", "a i u e o"), ("かきくけこ", "ka ki ku ke ko"), ("さしすせそ", "sa shi su se so"), ("たちつてと", "ta chi tsu te to"),
+    ("なにぬねの", "na ni nu ne no"), ("はひふへほ", "ha hi fu he ho"), ("まみむめも", "ma mi mu me mo"), ("やゆよ", "ya yu yo"),
+    ("らりるれろ", "ra ri ru re ro"), ("わをん", "wa o n"), ("がぎぐげご", "ga gi gu ge go"), ("ざじずぜぞ", "za ji zu ze zo"),
+    ("だぢづでど", "da ji zu de do"), ("ばびぶべぼ", "ba bi bu be bo"), ("ぱぴぷぺぽ", "pa pi pu pe po"), ("ゃゅょ", "ya yu yo"),
+    ("ぁぃぅぇぉ", "a i u e o")) for c, r in zip(row, rs.split())}
+_KANA_RO.update({chr(ord(c) + 0x60): r for c, r in list(_KANA_RO.items())})   # 片假名
+_KO = ("g kk n d tt r m b pp s ss - j jj ch k t p h".split(),
+       "a ae ya yae eo e yeo ye o wa wae oe yo u wo we wi yu eu ui i".split(),
+       "- k k k n n n t l k m l l l p l m p p t t ng t t k t p t".split())
+_DIG, _DIG_EN = "ling yi er san si wu liu qi ba jiu".split(), "zero one two three four five six seven eight nine".split()
+
+
+def _hangul(c: str) -> str:
+    k = ord(c) - 0xAC00
+    return (_KO[0][k // 588] + _KO[1][k % 588 // 28] + _KO[2][k % 28]).replace("-", "")
+
+
+def _number(s: str, zh: bool) -> str:
+    """歌詞裡的阿拉伯數字怎麼唸：中文歌 100 唸「一百」、25 唸「二十五」，520、2005 這種一個一個唸。"""
+    if not zh:
+        return "".join(_DIG_EN[int(c)] for c in s)
+    n = int(s)
+    if s[0] == "0" or len(s) > 4 or (n >= 100 and n % 100):
+        return "".join(_DIG[int(c)] for c in s)
+    out = ""
+    for unit, name in ((1000, "qian"), (100, "bai"), (10, "shi")):
+        if n >= unit:
+            q, n = divmod(n, unit)
+            out += ("" if unit == 10 and q == 1 and not out else _DIG[q]) + name
+    return out + (_DIG[n] if n or not out else "")
 UNIT_RE = re.compile(r"[A-Za-z0-9']+|[^\sA-Za-z0-9']")
 MODEL_URL = "https://dl.fbaipublicfiles.com/mms/torchaudio/ctc_alignment_mling_uroman/model.pt"
 LOW = 0.6   # 把握度低於這個值的字所在的句子標成「需檢查」
@@ -66,7 +98,9 @@ def model_file(models: Path) -> Path:
 
 def can_align(lines: list[str]) -> bool:
     """日文（假名）先不用這個方法：要另外的讀音轉換，還是走舊方法。"""
-    return not any(KANA.search(l) for l in lines)
+    text = "".join(lines)
+    k = len(KANA.findall(text))   # 中文歌裡零星的「の」「ワ」不算日文歌
+    return k <= 0.03 * (k + len(CJK.findall(text)))
 
 
 # ───────────────────────── 套件、模型 ─────────────────────────
@@ -134,7 +168,7 @@ def line_units(line: str) -> list[tuple[int, str]]:
     out = []
     for m in UNIT_RE.finditer(line):
         s = m.group()
-        if CJK.match(s) or re.match(r"[A-Za-z0-9']+$", s) or re.match(r"[가-힯]", s):
+        if CJK.match(s) or re.match(r"[A-Za-z0-9']+$", s) or HANGUL.match(s) or s in _KANA_RO:
             out.append((m.start(), s))
     return out
 
@@ -158,6 +192,14 @@ def _romanize(units: list[tuple[int, str]]) -> list[str]:
         py = lazy_pinyin(s2, style=Style.NORMAL, v_to_u=True, errors=lambda x: ["a"] * len(x))
     out, k = [], 0
     for _, u in units:
+        if u == "の" and cjk:   # 中文歌詞裡的「の」當「的」唱
+            u = "de"
+        elif u in _KANA_RO:
+            u = _KANA_RO[u]
+        elif HANGUL.match(u):
+            u = _hangul(u)
+        elif not CJK.match(u):
+            u = re.sub(r"[0-9]+", lambda m: _number(m.group(), bool(cjk)), u)
         if CJK.match(u):
             r = py[k] if k < len(py) else "a"
             k += 1
@@ -486,9 +528,9 @@ def refine(units: list[dict], d: Path, notes: list, hints=None, off: float = 0.0
             rs.append("轉音"); score -= P_["轉音"]
         if lead is not None and back is not None:
             k0 = int(u["start"] / 0.01)
-            k1 = max(k0 + 5, int(u["end"] / 0.01))
-            le = float(lead[k0:k1].mean()) if k1 <= len(lead) and k1 > k0 else 0.0
-            be = float(back[k0:k1].mean()) if k1 <= len(back) and k1 > k0 else 0.0
+            k1 = min(max(k0 + 5, int(u["end"] / 0.01)), len(lead), len(back))   # 最後一個字可能剛好超出曲末
+            le = float(lead[k0:k1].mean()) if k1 > k0 else 0.0
+            be = float(back[k0:k1].mean()) if k1 > k0 else 0.0
             if be > 0.6 * le and be > 0.01:
                 rs.append("合音重疊"); score -= P_["合音重疊"]
             if max(le, be) < quiet:

@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import html
 import io
+import re
 import json
 import time
 import zipfile
@@ -138,13 +139,16 @@ def _col(i: int) -> str:
     return s
 
 
+_XML_BAD = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\ufffe\uffff]")   # Excel 檔裡不能有的控制字元
+
+
 def xlsx(sheet: str, header: list[str], rows: list[list], widths: list[int]) -> bytes:
     """產生一個工作表的 .xlsx：第一列粗體、凍結、可篩選。數字欄位寫成數字，其他寫成文字。"""
     def cell(ref, v, style=0):
         st = f' s="{style}"' if style else ""
         if isinstance(v, (int, float)) and not isinstance(v, bool):
             return f'<c r="{ref}"{st}><v>{v}</v></c>'
-        return f'<c r="{ref}" t="inlineStr"{st}><is><t xml:space="preserve">{escape(str(v or ""))}</t></is></c>'
+        return f'<c r="{ref}" t="inlineStr"{st}><is><t xml:space="preserve">{escape(_XML_BAD.sub("", str(v or "")))}</t></is></c>'
     out = []
     for ri, r in enumerate([header] + rows, start=1):
         cs = "".join(cell(f"{_col(ci)}{ri}", v, 1 if ri == 1 else 0) for ci, v in enumerate(r))
@@ -254,6 +258,7 @@ def setlist_xlsx(items: list[dict], start: float | None) -> bytes:
 
 def save_download(name: str, data: bytes | str) -> Path:
     """存到「下載\\雷虎練唱台」，同名的話加上編號。"""
+    name = re.sub(r'[\\/:*?"<>|\r\n\t]+', " ", name).strip()
     base = P.downloads_dir() / P.APP_NAME
     base.mkdir(parents=True, exist_ok=True)
     p = base / name

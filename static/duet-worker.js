@@ -74,7 +74,7 @@ function emit(c, q) {
   const inSong = song.e && c + PK > song.from, tag = { e: inSong ? song.e : 0, i: inSong ? c - song.shift : 0, c, n: seq = (seq + 1) >>> 0 };
   if (!codec.on) return ship(1, tag, q);
   const f = new Float32Array(PK); for (let j = 0; j < PK; j++) f[j] = q[j] / 32768;
-  const k = codec.ek++; codec.sent.set(k, tag); if (codec.sent.size > 200) codec.sent.clear();   // 用自己的連續編號：編解碼器把時間當成連續的，跳號會對不回來
+  const k = codec.ek++; codec.sent.set(k, tag); if (codec.sent.size > 200) codec.sent.delete(codec.sent.keys().next().value);   // 用自己的連續編號：編解碼器把時間當成連續的，跳號會對不回來
   try { const a = new AudioData({ format: "f32", sampleRate: SR, numberOfFrames: PK, numberOfChannels: 1, timestamp: k * 5000, data: f }); codec.enc.encode(a); a.close(); }
   catch (e) { codec.on = false; }                                           // 編碼器出錯：改傳沒壓縮的
 }
@@ -84,6 +84,7 @@ function ship(type, tag, data) {
   new Uint8Array(u, HEAD).set(new Uint8Array(data.buffer, data.byteOffset, data.byteLength));
   send(u);
 }
+/* 來回延遲超過 90 毫秒時不帶：頻寬有限、又有重傳，多帶反而塞車（實測 120 毫秒、掉包 1%：40 秒內斷音 0.02 秒，硬要帶會變 4.9 秒） */
 /* 每一包都多帶上一包：網路偶爾掉一包時，下一包（5 毫秒後）就補回來了，不用等重傳 */
 let last = null;
 function shipOpus(t, b) {
@@ -210,15 +211,15 @@ function onMix({ f, sr, d }) {
   if (!up.n && now() - up.last < 1000) return;               // OBS 沒開：一秒問一次就好
   const due = performance.timeOrigin + f / sr * 1000 - out.v + up.late;
   const h = new ArrayBuffer(32), v = new DataView(h);
-  v.setUint32(0, 0x4C445431, true); v.setUint32(4, up.n ? d.length / 3 : 0, true); v.setFloat32(8, sr, true); v.setFloat64(16, due, true); v.setFloat64(24, f, true);
-  up.q.push(h); if (up.n) up.q.push(d.buffer);
+  v.setUint32(0, 0x4C445432, true); v.setUint32(4, up.n ? d.length / 3 : 0, true); v.setFloat32(8, sr, true); v.setFloat64(16, due, true); v.setFloat64(24, f, true);
+  up.q.push(up.n ? [h, d.buffer] : [h]);   // 標頭和聲音放在一起，丟舊的時不會只剩一半
   if (up.q.length > 200) up.q.splice(0, 100);
   flush();
 }
 async function flush() {
   if (up.busy || !up.q.length) return;
   up.busy = true; up.last = now();
-  const body = new Blob(up.q); up.q = [];
+  const body = new Blob(up.q.flat()); up.q = [];
   try { const r = await fetch("/api/duet/live", { method: "POST", headers: { "Content-Type": "application/octet-stream" }, body }); up.n = r.ok ? (await r.json()).n : 0; }
   catch { up.n = 0; }
   up.busy = false;
