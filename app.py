@@ -24,7 +24,7 @@ import score_sheet as SS   # 1.7：旋律譜匯出
 import exporter as EX      # 2.3.0：匯出歌單、直播歌單回顧
 import hotkeys as HK   # 2.0：自訂全域快捷鍵
 
-VERSION = "2.5.0-test2"
+VERSION = "2.5.0-test3"
 HOST, PORT = "127.0.0.1", int(os.environ.get("LIANTAI_PORT", "8765"))
 app = Flask(__name__, static_folder=str(P.ROOT / "static"), static_url_path="/static")
 app.config["MAX_CONTENT_LENGTH"] = 1024 * 1024 * 1024
@@ -59,7 +59,7 @@ class _QuietPolls(logging.Filter):
     """畫面每 1～5 秒會來問一次狀態，這些成功的例行請求不寫進 logs/app.log（不然一個月就幾十 MB，
     也蓋掉真正有用的訊息）。失敗的照樣記。"""
     QUIET = ('"GET /api/status', '"GET /api/overlay', '"POST /api/overlay', '"GET /api/hotkeys/', '"GET /static/',
-             '"POST /api/duet/live')
+             '"POST /api/duet/live', '"GET /api/timing/', '"POST /api/timing/state')
 
     def filter(self, record: logging.LogRecord) -> bool:
         msg = record.getMessage()
@@ -2279,6 +2279,75 @@ def open_app():
         import webbrowser
         webbrowser.open(url)
     return jsonify(ok=True, app=bool(exe))
+
+
+# ---------------------------------------------------------------- 逐句調整的獨立視窗（1.6.5）
+# 獨立視窗（/timing）和練唱畫面可能在不同的程式裡（桌面版視窗、Edge 視窗），所以透過伺服器轉送：
+# 練唱畫面把歌詞與播放時間送上來，獨立視窗用長輪詢讀；獨立視窗按的按鈕變成指令，練唱畫面用長輪詢收。
+# owner 是練唱畫面開視窗時產生的代號，指令只送給開它的那個畫面。
+TIMING: dict = {"state": {}, "sseq": 0, "cmds": [], "cseq": 0, "seen": {}}
+_TCOND = threading.Condition()
+
+
+@app.post("/api/timing/state")
+def timing_state_put():
+    body = request.get_json(force=True) or {}
+    owner = str(body.pop("owner", ""))[:20]
+    if not owner:
+        raise P.UserError("缺少 owner")
+    with _TCOND:
+        for o in [o for o, t in TIMING["seen"].items() if time.time() - t > 3600 and o != owner]:   # 很久沒開的調整視窗
+            TIMING["seen"].pop(o, None); TIMING["state"].pop(o, None)
+        st = TIMING["state"].setdefault(owner, {})
+        st.update(body)
+        TIMING["sseq"] += 1
+        st["seq"] = TIMING["sseq"]
+        _TCOND.notify_all()
+    return jsonify(ok=True)
+
+
+@app.get("/api/timing/state")
+def timing_state_get():
+    owner = request.args.get("owner", "")[:20]
+    after = int(request.args.get("after", 0) or 0)
+    with _TCOND:
+        TIMING["seen"][owner] = time.time()
+        _TCOND.wait_for(lambda: TIMING["state"].get(owner, {}).get("seq", 0) > after, timeout=15)
+        st = dict(TIMING["state"].get(owner, {}))
+    return jsonify(st)
+
+
+@app.post("/api/timing/cmd")
+def timing_cmd_put():
+    body = request.get_json(force=True) or {}
+    owner = str(body.get("owner", ""))[:20]
+    with _TCOND:
+        TIMING["seen"][owner] = time.time()
+        TIMING["cseq"] += 1
+        TIMING["cmds"] = TIMING["cmds"][-200:] + [{"seq": TIMING["cseq"], "owner": owner, "cmd": body.get("cmd") or {}}]
+        _TCOND.notify_all()
+    return jsonify(ok=True)
+
+
+@app.get("/api/timing/cmds")
+def timing_cmds_get():
+    owner = request.args.get("owner", "")[:20]
+    after = int(request.args.get("after", -1) or 0)
+
+    def mine():
+        return [c for c in TIMING["cmds"] if c["owner"] == owner and c["seq"] > after]
+    with _TCOND:
+        if after < 0:   # 第一次：從現在開始收
+            return jsonify(seq=TIMING["cseq"], cmds=[], alive=False)
+        _TCOND.wait_for(lambda: bool(mine()), timeout=20)
+        out = mine()
+        alive = time.time() - TIMING["seen"].get(owner, 0) < 40
+        return jsonify(seq=max([after] + [c["seq"] for c in out]), cmds=[c["cmd"] for c in out], alive=alive)
+
+
+@app.get("/timing")
+def timing_page():
+    return send_from_directory(P.ROOT / "static", "timing.html", max_age=0)
 
 
 @app.post("/api/open-url")

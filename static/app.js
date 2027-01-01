@@ -4258,6 +4258,71 @@ function updateLyrics(t) {
   if (window.DUET) DUET.tags(i);
 }
 
+/* 1.6.5：逐句調整的獨立視窗。歌詞和播放時間經由伺服器送給 /timing，那邊按的按鈕變成指令送回來 */
+const TP = { owner: null, seq: -1, polling: false, lines: "", sent: null, last: 0, busy: false };
+async function openTimingPopup() {
+  if (!S.song) return;
+  TP.owner ||= Math.random().toString(36).slice(2, 12).replace(/[^a-z0-9]/g, "x").padEnd(6, "x");
+  TP.lines = ""; TP.sent = null;
+  if (!TP.polling) tpPoll();
+  // 桌面版：用練唱台自己的視窗開；瀏覽器（直播分享用視窗等）：開一個小視窗
+  let ok = false;
+  try { if (window.pywebview?.api?.open_timing) ok = await window.pywebview.api.open_timing(TP.owner); } catch (e) { console.error(e); }
+  if (!ok) {
+    const w = window.open(`/timing?owner=${TP.owner}`, "liantai-timing", "popup=yes,width=560,height=860");
+    if (!w) return toast("視窗被瀏覽器擋下來了，請允許這個網站開啟彈出式視窗");
+    try { w.focus(); } catch {}
+  }
+  toast("已開啟逐句調整視窗，可以拉到旁邊、調整大小", 3500);
+}
+$("#lv-pop").onclick = openTimingPopup;
+async function tpPoll() {
+  TP.polling = true;
+  let idle = 0;
+  while (TP.owner) {
+    try {
+      const r = await fetch(`/api/timing/cmds?owner=${TP.owner}&after=${TP.seq}`).then(x => x.json());
+      TP.seq = r.seq;
+      for (const c of r.cmds) { try { tpApply(c); } catch (e) { console.error(e); } }
+      if (r.alive || r.cmds.length) idle = 0; else if (++idle > 4) break;   // 視窗關掉約一分鐘後停止
+    } catch { await new Promise(res => setTimeout(res, 2000)); }
+  }
+  TP.polling = false;
+}
+function tpNow(c) {   // 按下按鈕那一刻的播放位置（扣掉傳送的時間）
+  const lag = S.playing ? Math.max(0, (Date.now() - (c.at || Date.now())) / 1000) * S.speed : 0;
+  return Math.max(0, cur() - lag - 0.08 * S.speed);
+}
+function tpApply(c) {
+  if (c.a === "toggle") return S.playing || S.wantPlay ? pause() : play();
+  if (c.a === "seekrel") return seek(cur() + (+c.d || 0));
+  const l = S.lines[c.i];
+  if (!l || l.text !== c.text) { TP.lines = ""; return toast("歌詞剛剛有變動，調整視窗已更新，請再按一次"); }
+  if (c.a === "play") { seek(Math.max(0, l.t - 1)); if (!S.playing) play(); return; }
+  if (c.a === "now") c.from ? shiftFrom(c.i, tpNow(c)) : shiftLine(l, tpNow(c));
+  else if (c.a === "nudge") c.from ? shiftFrom(c.i, l.t + (+c.d || 0)) : shiftLine(l, l.t + (+c.d || 0));
+  else return;
+  saveLyricsSoon();   // 在獨立視窗調整的自動儲存
+  setTimeout(tpSync, 30);   // 馬上把新的時間送回調整視窗
+}
+setInterval(tpSync, 500);   // 練唱視窗被蓋住、畫面暫停更新時也持續同步
+function tpSync() {
+  if (!TP.owner || TP.busy) return;
+  const now = performance.now();
+  const body = { owner: TP.owner };
+  const active = !$("#view-practice").hidden && S.song;
+  const lines = active ? JSON.stringify(S.lines.map(l => [l.t, l.text])) : "[]";
+  if (lines !== TP.lines) { body.lines = JSON.parse(lines); body.title = active ? (S.song.title || "") : ""; TP.lines = lines; }
+  const t = active ? cur() : 0, playing = !!(active && S.playing), rate = S.speed || 1;
+  const p = TP.sent;
+  const drift = p ? Math.abs(t - (p.t + (p.playing ? (Date.now() - p.at) / 1000 * p.rate : 0))) : 1;
+  if (!body.lines && p && p.playing === playing && p.rate === rate && drift < 0.15 && now - TP.last < 5000) return;
+  Object.assign(body, { t, playing, rate, at: Date.now() });
+  TP.sent = { t, playing, rate, at: body.at }; TP.last = now; TP.busy = true;
+  fetch("/api/timing/state", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) })
+    .catch(() => { TP.lines = ""; }).finally(() => { TP.busy = false; });
+}
+
 /* 1.4.3：直播歌詞（/overlay）同步。把目前的歌、歌詞和播放時間送給本機伺服器，直播畫面再來讀 */
 const OV = { last: 0, sent: null, lines: "", busy: false };
 function overlaySync() {
@@ -4318,6 +4383,7 @@ function frame() {
   micFrame();
   setlistTick(S.playing ? cur() : 0);
   if (S.playing) queuePrefetch(cur());
+  tpSync();
   overlaySync();
   dragFollow();
   if (S.dirty && !$("#view-practice").hidden) {
